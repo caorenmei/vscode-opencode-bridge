@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc -p extension/tsconfig.json",
     "watch": "tsc -w -p extension/tsconfig.json",
-    "check": "tsc -p extension/tsconfig.json --noEmit && tsc -p tui-plugin/tsconfig.json --noEmit"
+    "check": "tsc -p extension/tsconfig.json --noEmit && tsc -p tui-plugin/tsconfig.json --noEmit",
+    "install-extension": "npm run build && node scripts/install-extension.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

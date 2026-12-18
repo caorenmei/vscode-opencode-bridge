@@ -6,11 +6,11 @@ This is a local bridge between VS Code and opencode. It lets file references, se
 
 ```bash
 npm install
-npm run build
+npm run install-extension
 ```
 
-- Windows: use `mklink /J` to mount the extension and plugin
-- macOS / Linux: use `ln -sfn` to mount the extension and plugin
+- Extension: `npm run install-extension` builds and copies the runtime files into `~/.vscode/extensions/` (no links)
+- TUI plugin: use `mklink /J` on Windows or `ln -sfn` on macOS / Linux to mount it
 - For full details, see [README.md](README.md)
 
 ## Highlights

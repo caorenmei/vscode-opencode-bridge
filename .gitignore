@@ -14,8 +14,7 @@ Thumbs.db
 .env.*
 
 # TypeScript build output (compiled from extension/src/ by `npm run build`)
-/extension/extension.js
-/extension/mcp-shim.js
+/extension/*.js
 *.tsbuildinfo
 
 # Test / coverage output

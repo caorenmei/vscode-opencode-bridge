@@ -21,8 +21,16 @@
 1. **直连 opencode TUI**（首选）——若选中文件位于某个运行中的 TUI 会话打开目录**或其子目录**内，经本地 HTTP 直接把引用注入该 TUI 的输入框，并提示 `sent to opencode TUI`。
    - 需安装配套的 **TUI 插件**（本仓库 `tui-plugin/`）。
    - 采用**严格目录匹配**：文件不在任何 TUI 会话目录内时不会误注入，直接进入下一级。
-2. **活跃终端** —— 向当前活动终端 `sendText`。
-3. **剪贴板兜底** —— 没有活动终端时写入剪贴板并提示。
+   - 可在设置中关闭 `opencodeBridge.sendToTui` 跳过这一步。
+2. **剪贴板兜底** —— 未连接 opencode（没有可匹配/可达的 TUI 实例）时不输出到终端，直接写入剪贴板。
+
+设置项 `opencodeBridge.copyToClipboard`（默认开启）控制每次 `Ctrl+Alt+K` 时是否同时把引用写入剪贴板。
+
+### 历史面板
+
+每次 `Ctrl+Alt+K` 成功后，底部状态栏左侧会弹出仅显示本次引用的小气泡，3 秒后自动消失，点击气泡即可展开底部面板的 `Opencode Bridge` 标签页。
+
+历史面板是底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令面板执行 `opencode: Show Insert History`（`opencodeBridge.showHistory`）也可展开该标签页。它列出本次 VS Code 会话内所有 `Ctrl+Alt+K` 产生的引用（`Reload Window` 后仍保留，完全重启后清空）。支持复选框、全选 / 清除选择、`Shift+点击` 区间全选、复制所选、删除所选、清空全部。
 
 ### 3. 本地 HTTP 服务 + MCP 工具
 
@@ -46,11 +54,7 @@
 
 ## 安装
 
-**① 安装扩展** —— 用目录联接（junction）把本仓库的 `extension/` 暴露给 VS Code，仓库即唯一数据源（以下命令在仓库根目录执行）：
-
-```cmd
-mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\extension"
-```
+**① 安装扩展** —— 在仓库根目录执行 `npm run install-extension`，会构建并把运行时文件复制到 `%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1`（不使用链接）。
 
 **② 安装配套 TUI 插件**（可选；直连注入需要它）——同样用 junction 暴露给 opencode 全局配置目录（命令在仓库根目录执行）：
 

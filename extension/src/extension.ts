@@ -13,6 +13,8 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { HistoryStore } from './history';
+import { HistoryViewProvider } from './historyPanel';
 
 const LOCK_DIR = path.join(os.homedir(), '.opencode', 'ide');
 const TUI_LOCK_PREFIX = 'tui-';
@@ -69,6 +71,9 @@ interface RpcOutcome {
 
 let server: http.Server | undefined;
 let lockFilePath: string | undefined;
+let historyStore: HistoryStore | undefined;
+let bubbleItem: vscode.StatusBarItem | undefined;
+let bubbleTimer: NodeJS.Timeout | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -352,6 +357,25 @@ async function sendToTuiGateways(text: string, editor: vscode.TextEditor): Promi
   return false;
 }
 
+const BUBBLE_DURATION_MS = 3000;
+const BUBBLE_MAX_CHARS = 60;
+
+function showHistoryBubble(reference: string): void {
+  if (!bubbleItem) return;
+  const label = reference.length > BUBBLE_MAX_CHARS
+    ? reference.slice(0, BUBBLE_MAX_CHARS - 1) + '…'
+    : reference;
+  bubbleItem.text = `$(history) ${label}`;
+  bubbleItem.tooltip = `opencode-bridge: ${reference}\nClick to open history panel`;
+  bubbleItem.command = 'opencodeBridge.showHistory';
+  bubbleItem.show();
+  if (bubbleTimer) clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => {
+    bubbleTimer = undefined;
+    bubbleItem?.hide();
+  }, BUBBLE_DURATION_MS);
+}
+
 async function insertFileReference(): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (
@@ -364,21 +388,22 @@ async function insertFileReference(): Promise<void> {
   }
   const reference = buildReference(editor);
   const text = reference + ' ';
+  historyStore?.add(reference, text);
+  showHistoryBubble(reference);
 
-  if (await sendToTuiGateways(text, editor)) {
-    vscode.window.showInformationMessage('opencode-bridge: sent to opencode TUI');
+  const config = vscode.workspace.getConfiguration('opencodeBridge');
+  const copyToClipboard = config.get<boolean>('copyToClipboard', true);
+  const sendToTui = config.get<boolean>('sendToTui', true);
+  const clipboardCopy: Thenable<void> = copyToClipboard
+    ? vscode.env.clipboard.writeText(text)
+    : Promise.resolve();
+
+  if (sendToTui && await sendToTuiGateways(text, editor)) {
+    await clipboardCopy;
     return;
   }
 
-  const terminal = vscode.window.activeTerminal;
-  if (terminal) {
-    terminal.sendText(text, false);
-    terminal.show();
-    return;
-  }
-  void vscode.env.clipboard.writeText(text).then(() => {
-    vscode.window.showInformationMessage('opencode-bridge: copied to clipboard: ' + reference);
-  });
+  await (copyToClipboard ? clipboardCopy : vscode.env.clipboard.writeText(text));
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -404,8 +429,32 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
 
+  const store = new HistoryStore(context);
+  historyStore = store;
+  context.subscriptions.push(store);
+  context.subscriptions.push({
+    dispose(): void {
+      if (historyStore === store) historyStore = undefined;
+    }
+  });
+
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  item.name = 'opencode-bridge';
+  bubbleItem = item;
+  context.subscriptions.push(item, {
+    dispose(): void {
+      if (bubbleTimer) clearTimeout(bubbleTimer);
+      bubbleTimer = undefined;
+      if (bubbleItem === item) bubbleItem = undefined;
+    }
+  });
+
   context.subscriptions.push(
-    vscode.commands.registerCommand('opencodeBridge.insertFileReference', insertFileReference)
+    vscode.window.registerWebviewViewProvider('opencodeBridge.history', new HistoryViewProvider(store)),
+    vscode.commands.registerCommand('opencodeBridge.insertFileReference', insertFileReference),
+    vscode.commands.registerCommand('opencodeBridge.showHistory', () => {
+      void vscode.commands.executeCommand('opencodeBridge.history.focus');
+    })
   );
 
   httpServer.listen(0, '127.0.0.1', () => {

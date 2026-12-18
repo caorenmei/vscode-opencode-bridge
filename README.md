@@ -11,8 +11,8 @@ npm install
 npm run build
 ```
 
-- Windows：使用 `mklink /J` 挂载扩展和 TUI 插件
-- macOS / Linux：使用 `ln -sfn` 挂载扩展和 TUI 插件
+- 安装 VS Code 扩展：`npm run install-extension`（构建并把运行时文件复制到 `~/.vscode/extensions/`，不使用链接）
+- TUI 插件：Windows 使用 `mklink /J`、macOS / Linux 使用 `ln -sfn` 挂载
 - 完整安装步骤见后续章节：`安装与配置`
 
 ### English
@@ -24,8 +24,8 @@ npm install
 npm run build
 ```
 
-- Windows: use `mklink /J` to mount the extension and TUI plugin
-- macOS / Linux: use `ln -sfn` to mount the extension and TUI plugin
+- Install the VS Code extension: `npm run install-extension` (builds and copies runtime files into `~/.vscode/extensions/`, no links)
+- TUI plugin: use `mklink /J` on Windows or `ln -sfn` on macOS / Linux
 - Full installation details are in the later section: `安装与配置`
 
 ## 项目简介
@@ -54,18 +54,14 @@ flowchart TD
     P1{"① 选中文件位于某个 TUI 会话目录内？"}
     Append["POST /append（127.0.0.1:TUI端口，2 秒超时）"]
     Tui["opencode TUI 插件<br/>写入 composer"]
-    Ok1["提示：sent to opencode TUI"]
-    P2{"② 存在活跃终端？"}
-    Term["terminal.sendText + terminal.show"]
-    Clip["③ clipboard.writeText"]
-    Ok3["提示：copied to clipboard"]
+    Ok1["注入 TUI（按设置同时复制到剪贴板）"]
+    Clip["② clipboard.writeText（兜底）"]
+    Ok3["底部气泡提示本次引用"]
     Editor --> Cmd --> Guard
     Guard -- "否" --> Warn
     Guard -- "是" --> P1
-    P1 -- "否（目录不匹配或注入失败）" --> P2
+    P1 -- "否（未连接 / 目录不匹配 / 注入失败）" --> Clip --> Ok3
     P1 -- "是" --> Append --> Tui --> Ok1
-    P2 -- "是" --> Term
-    P2 -- "否" --> Clip --> Ok3
 ```
 
 **读取编辑器状态（MCP）**
@@ -101,10 +97,14 @@ vscode-opencode-bridge/                 # 私有根工作区（不发布）
 │   ├── LICENSE                         #   MIT 许可证全文
 │   ├── images/icon.png                 #   扩展图标（128×128 PNG）
 │   ├── src/
-│   │   ├── extension.ts                #   HTTP 桥 + Ctrl+Alt+K 命令
+│   │   ├── extension.ts                #   HTTP 桥 + Ctrl+Alt+K 命令 + 设置
+│   │   ├── history.ts                  #   会话级历史存储（globalState）
+│   │   ├── historyPanel.ts             #   历史面板 Webview
 │   │   └── mcp-shim.ts                 #   stdio MCP 服务器
 │   ├── extension.js                    #   【构建产物】gitignore
+│   ├── history.js / historyPanel.js    #   【构建产物】gitignore
 │   └── mcp-shim.js                     #   【构建产物】gitignore
+├── scripts/install-extension.mjs       # npm run install-extension：复制构建产物到 VS Code 扩展目录
 ├── tui-plugin/                         # 产品②：opencode TUI 插件域
 │   ├── tui.ts                          #   TS 源码直跑（Bun 宿主加载），不参与 tsc 构建
 │   ├── tsconfig.json                   #   extends ../tsconfig.base.json；noEmit，仅类型检查
@@ -114,7 +114,7 @@ vscode-opencode-bridge/                 # 私有根工作区（不发布）
 └── .gitignore
 ```
 
-> 修改 `extension/src/` 或 `tui-plugin/` 下的源码后必须 `npm run build`，否则加载的仍是旧产物。
+> 修改 `extension/src/` 或 `tui-plugin/` 下的源码后必须 `npm run install-extension`（或 `npm run build`），否则加载的仍是旧产物。
 
 ## 安装与配置
 
@@ -126,25 +126,16 @@ vscode-opencode-bridge/                 # 私有根工作区（不发布）
 
 ### 1. 安装 VS Code 扩展
 
-用目录链接把仓库的 `extension/` 暴露给 VS Code，仓库即唯一数据源，无需打包 `.vsix`。
-
-#### Windows
-
-以下命令**在仓库根目录执行**（`%CD%` 即仓库根）
-
-```cmd
-mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\extension"
-```
-
-#### macOS / Linux
+在仓库根目录执行：
 
 ```bash
-mkdir -p "$HOME/.vscode/extensions"
-ln -sfn "$(pwd)/extension" "$HOME/.vscode/extensions/local.opencode-bridge-0.0.1"
+npm run install-extension
 ```
 
-- 扩展目录名必须遵循 `<publisher>.<name>-<version>` 约定（此处为 `local.opencode-bridge-0.0.1`），否则 VS Code 不会将其识别为扩展。
+脚本会先执行 `npm run build`，再把 `extension/` 下的运行时文件（`package.json`、`extension.js` 等编译出的 `.js`、`mcp-shim.js`、`images/`、`README.md`、`LICENSE`）实际复制到 `~/.vscode/extensions/local.opencode-bridge-0.0.1`，不使用目录联接或软链接。目标目录名按 `<publisher>.<name>-<version>` 生成；已存在的旧目录（含旧的链接）会先被移除。
+
 - 安装后执行 `code --list-extensions` 应列出 `local.opencode-bridge`。
+- 之后每次修改扩展源码，重新执行 `npm run install-extension` 并在 VS Code 中 `Developer: Reload Window` 即可。
 
 ### 2. 安装 TUI 插件（同一仓库目录挂载到 opencode 插件目录）
 
@@ -235,8 +226,17 @@ mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\e
 ### 发送优先级链
 
 1. **直连 opencode TUI（首选）** —— 扫描 `%USERPROFILE%\.opencode\ide\tui-*.json`，过滤死进程，仅保留目录匹配的实例；多个匹配时按「`directory` 最长（最具体）→ `startedAt` 最新」排序，依次尝试 `POST /append`（2 秒超时）。成功即提示 `opencode-bridge: sent to opencode TUI`。
-2. **活跃终端** —— 向 `vscode.window.activeTerminal` 执行 `sendText` 并 `show()`（不按名查找、不自动新建终端）。
-3. **剪贴板兜底** —— 没有活动终端时写入剪贴板，并提示 `opencode-bridge: copied to clipboard: <引用>`。
+2. **剪贴板兜底** —— 未连接 opencode（没有可匹配/可达的 TUI 实例）时不再输出到终端，直接写入剪贴板。
+
+### 历史面板与设置
+
+- 每次 `Ctrl+Alt+K` 成功后，底部状态栏左侧会弹出仅显示本次引用的小气泡，3 秒后自动消失；点击气泡展开底部面板的 `Opencode Bridge` 标签页。连续触发只保留最新一条并重新计时。
+
+- 每次成功生成引用都会记入 `opencodeBridge.history` 历史（保存在 globalState 中，按 `vscode.env.sessionId` 区分会话）：`Reload Window` 后仍保留，完全关闭窗口/重启 VS Code 后清空。最多保留 500 条，最新在前。
+- 历史面板位于底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令 `opencodeBridge.showHistory`（`opencode: Show Insert History`）可展开并聚焦该标签页。每行带复选框，支持全选、清除选择、`Ctrl/Cmd+A` 全选、`Esc` 清除选择；普通点击切换并设为锚点，`Shift+点击` 将锚点与当前行之间（含两端）的条目全部勾选；可复制所选、删除所选、清空全部。
+- 设置项：
+  - `opencodeBridge.copyToClipboard`（默认 `true`）：`Ctrl+Alt+K` 时始终把内容复制到剪贴板；关闭后仅在未连接 TUI 时兜底复制。
+  - `opencodeBridge.sendToTui`（默认 `true`）：是否尝试直连 opencode TUI；关闭后直接走剪贴板。
 
 ### 目录兼容性（严格匹配）
 
@@ -244,7 +244,7 @@ mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\e
 
 - 命中条件：`filePath === directory` 或 `filePath.startsWith(directory + "/")`，即文件位于该 TUI 会话打开目录**之内**（含子目录）。
 - 段边界比较可避免 `foo/bar2/x.cpp` 误配到 `/foo/bar`。
-- **不匹配即跳过**：若没有任何 TUI 实例的 `directory` 覆盖该文件（例如 TUI 在别的目录启动），不会回退到「最新实例」，而是直接落到活跃终端 / 剪贴板，避免把引用误注入无关会话。
+- **不匹配即跳过**：若没有任何 TUI 实例的 `directory` 覆盖该文件（例如 TUI 在别的目录启动），不会回退到「最新实例」，而是直接落到剪贴板，避免把引用误注入无关会话。
 
 ### MCP 工具
 
@@ -283,12 +283,12 @@ npm run build   # 编译扩展产物，否则扩展无法加载
 - `extension/` 采用 strict TypeScript（`noUncheckedIndexedAccess` / `noImplicitReturns` / `noUnusedLocals` 等全开），零隐式 any。
 - `tui-plugin/tui.ts` 由 opencode 的 Bun 宿主直接加载 TS 源码，不参与 `npm run build`；其 `tsconfig.json` 与 `types/*.d.ts`（对 `@opencode/plugin/tui` 与 Bun 全局的 ambient 声明）仅供 `npm run check` 使用。
 - `extension/extension.js` / `extension/mcp-shim.js` 是构建产物、不进版本库（见 `.gitignore`），请勿手工编辑。
-- `extension/README.md` / `extension/LICENSE` / `extension/images/icon.png` 是扩展面板 Details 页的展示内容，经 junction 自动可见。
+- `extension/README.md` / `extension/LICENSE` / `extension/images/icon.png` 是扩展面板 Details 页的展示内容，由 `npm run install-extension` 一并复制到扩展目录。
 
 ### 生效与更新
 
-1. 修改 `extension/src/` 或扩展清单后执行 `npm run build`；
-2. VS Code 中执行 `Developer: Reload Window`（扩展目录经 junction 指向仓库，无需重新拷贝文件）；
+1. 修改 `extension/src/` 或扩展清单后执行 `npm run install-extension`（内部先 `npm run build`，再把运行时文件复制到 VS Code 扩展目录）；
+2. VS Code 中执行 `Developer: Reload Window` 加载新版本；
 3. `mcp-shim.js` 由 opencode 每次拉起 MCP 服务器时读取，重开 opencode 会话即可加载新版本；
 4. `tui-plugin/` 改动由 opencode 侧热加载/重启 TUI 生效。
 

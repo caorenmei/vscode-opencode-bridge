@@ -27,8 +27,45 @@
       {
         "command": "opencodeBridge.insertFileReference",
         "title": "opencode: Insert File Reference"
+      },
+      {
+        "command": "opencodeBridge.showHistory",
+        "title": "opencode: Show Insert History"
       }
     ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "opencodeBridgePanel",
+          "title": "Opencode Bridge",
+          "icon": "$(history)"
+        }
+      ]
+    },
+    "views": {
+      "opencodeBridgePanel": [
+        {
+          "type": "webview",
+          "id": "opencodeBridge.history",
+          "name": "Opencode Bridge"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "opencode Bridge",
+      "properties": {
+        "opencodeBridge.copyToClipboard": {
+          "type": "boolean",
+          "default": true,
+          "description": "Copy the generated reference to the clipboard on Ctrl+Alt+K."
+        },
+        "opencodeBridge.sendToTui": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the generated reference to a matching opencode TUI instance on Ctrl+Alt+K."
+        }
+      }
+    },
     "keybindings": [
       {
         "command": "opencodeBridge.insertFileReference",
