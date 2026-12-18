@@ -30,7 +30,7 @@
 
 每次 `Ctrl+Alt+K` 成功后，底部状态栏左侧会弹出仅显示本次引用的小气泡，3 秒后自动消失，点击气泡即可展开底部面板的 `Opencode Bridge` 标签页。
 
-历史面板是底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令面板执行 `opencode: Show Insert History`（`opencodeBridge.showHistory`）也可展开该标签页。它列出本次 VS Code 会话内所有 `Ctrl+Alt+K` 产生的引用（`Reload Window` 后仍保留，完全重启后清空）。支持复选框、全选 / 清除选择、`Shift+点击` 区间全选、复制所选、删除所选、清空全部。
+历史面板是底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令面板执行 `opencode: Show Insert History`（`opencodeBridge.showHistory`）也可展开该标签页。它列出本次 VS Code 会话内所有 `Ctrl+Alt+K` 产生的引用（`Reload Window` 后仍保留，完全重启后清空）。支持复选框、全选 / 清除选择、`Shift+点击` 区间全选、复制所选、删除所选、清空全部，以及 `Reverse Order` 逆序（再点一次恢复）和拖拽条目调整顺序。
 
 ### 3. 本地 HTTP 服务 + MCP 工具
 

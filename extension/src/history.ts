@@ -83,6 +83,31 @@ export class HistoryStore implements vscode.Disposable {
     return true;
   }
 
+  reverse(): boolean {
+    if (this.items.length < 2) return false;
+    this.items = this.items.slice().reverse();
+    void this.persist();
+    this.emit();
+    return true;
+  }
+
+  move(id: string, targetId: string, position: 'before' | 'after'): boolean {
+    if (id === targetId) return false;
+    const from = this.items.findIndex((item) => item.id === id);
+    if (from < 0) return false;
+    if (!this.items.some((item) => item.id === targetId)) return false;
+    const next = this.items.slice();
+    const [moved] = next.splice(from, 1);
+    if (!moved) return false;
+    const targetIndex = next.findIndex((item) => item.id === targetId);
+    if (targetIndex < 0) return false;
+    next.splice(position === 'after' ? targetIndex + 1 : targetIndex, 0, moved);
+    this.items = next;
+    void this.persist();
+    this.emit();
+    return true;
+  }
+
   onDidChange(listener: () => void): vscode.Disposable {
     this.listeners.add(listener);
     return { dispose: () => this.listeners.delete(listener) };

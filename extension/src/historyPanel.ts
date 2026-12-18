@@ -58,6 +58,9 @@ function buildHtml(webview: vscode.Webview): string {
   }
   .row:hover { background: var(--vscode-list-hoverBackground); }
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground)); }
+  .row.dragging { opacity: 0.45; }
+  .row.drag-over-before { box-shadow: inset 0 2px 0 var(--vscode-focusBorder); }
+  .row.drag-over-after { box-shadow: inset 0 -2px 0 var(--vscode-focusBorder); }
   .row input[type="checkbox"] { margin: 0; cursor: pointer; }
   .ref {
     flex: 1;
@@ -75,6 +78,7 @@ function buildHtml(webview: vscode.Webview): string {
 <div class="toolbar">
   <span class="summary" id="summary"></span>
   <span class="status" id="status"></span>
+  <button id="reverse">Reverse Order</button>
   <button id="selectAll">Select All</button>
   <button id="clearSelection">Clear Selection</button>
   <button id="copySelected" class="primary">Copy Selected</button>
@@ -90,6 +94,7 @@ function buildHtml(webview: vscode.Webview): string {
   const empty = document.getElementById('empty');
   const summary = document.getElementById('summary');
   const status = document.getElementById('status');
+  const btnReverse = document.getElementById('reverse');
   const btnSelectAll = document.getElementById('selectAll');
   const btnClearSelection = document.getElementById('clearSelection');
   const btnCopy = document.getElementById('copySelected');
@@ -100,6 +105,10 @@ function buildHtml(webview: vscode.Webview): string {
   let selected = new Set();
   let anchor = null;
   let statusTimer = null;
+  let dragId = null;
+  let dropHint = null;
+  let pointerOnCheckbox = false;
+  let suppressClick = false;
 
   function findIndex(id) {
     for (let i = 0; i < items.length; i++) {
@@ -156,6 +165,7 @@ function buildHtml(webview: vscode.Webview): string {
       const li = document.createElement('li');
       li.className = 'row' + (selected.has(item.id) ? ' selected' : '');
       li.dataset.id = item.id;
+      li.draggable = true;
 
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -184,9 +194,82 @@ function buildHtml(webview: vscode.Webview): string {
     btnSelectAll.disabled = items.length === 0 || selected.size === items.length;
     btnClearSelection.disabled = selected.size === 0;
     btnClearAll.disabled = items.length === 0;
+    btnReverse.disabled = items.length < 2;
   }
 
+  function clearDropHint() {
+    if (!dropHint) return;
+    const row = list.querySelector('.row[data-id="' + dropHint.id + '"]');
+    if (row) row.classList.remove('drag-over-before', 'drag-over-after');
+    dropHint = null;
+  }
+
+  function setDropHint(row, position) {
+    if (dropHint && dropHint.id === row.dataset.id && dropHint.position === position) return;
+    clearDropHint();
+    row.classList.add(position === 'before' ? 'drag-over-before' : 'drag-over-after');
+    dropHint = { id: row.dataset.id, position: position };
+  }
+
+  list.addEventListener('pointerdown', function (ev) {
+    pointerOnCheckbox = ev.target instanceof HTMLInputElement && ev.target.type === 'checkbox';
+  });
+
+  list.addEventListener('dragstart', function (ev) {
+    const row = ev.target instanceof Element ? ev.target.closest('.row') : null;
+    if (!row || !row.dataset.id) return;
+    if (pointerOnCheckbox) {
+      ev.preventDefault();
+      return;
+    }
+    dragId = row.dataset.id;
+    if (ev.dataTransfer) {
+      ev.dataTransfer.effectAllowed = 'move';
+      try { ev.dataTransfer.setData('text/plain', dragId); } catch (e) { /* ignore */ }
+    }
+    row.classList.add('dragging');
+  });
+
+  list.addEventListener('dragover', function (ev) {
+    if (dragId === null) return;
+    const row = ev.target instanceof Element ? ev.target.closest('.row') : null;
+    if (!row || !row.dataset.id || row.dataset.id === dragId) {
+      clearDropHint();
+      return;
+    }
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+    const rect = row.getBoundingClientRect();
+    const position = ev.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    setDropHint(row, position);
+  });
+
+  list.addEventListener('drop', function (ev) {
+    if (dragId === null) return;
+    ev.preventDefault();
+    const hint = dropHint;
+    const id = dragId;
+    clearDropHint();
+    if (hint && hint.id !== id) {
+      vscode.postMessage({ type: 'moveItem', id: id, targetId: hint.id, position: hint.position });
+    }
+  });
+
+  list.addEventListener('dragend', function () {
+    const dragging = list.querySelector('.row.dragging');
+    if (dragging) dragging.classList.remove('dragging');
+    clearDropHint();
+    dragId = null;
+    pointerOnCheckbox = false;
+    suppressClick = true;
+    setTimeout(function () { suppressClick = false; }, 0);
+  });
+
   list.addEventListener('click', function (ev) {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
     const row = ev.target instanceof Element ? ev.target.closest('.row') : null;
     if (!row || !row.dataset.id) return;
     const id = row.dataset.id;
@@ -205,6 +288,9 @@ function buildHtml(webview: vscode.Webview): string {
     render();
   });
 
+  btnReverse.addEventListener('click', function () {
+    vscode.postMessage({ type: 'reverse' });
+  });
   btnSelectAll.addEventListener('click', selectAll);
   btnClearSelection.addEventListener('click', clearSelection);
   btnCopy.addEventListener('click', function () {
@@ -290,6 +376,19 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       }
       if (msg.type === 'clearAll') {
         this.store.clear();
+        return;
+      }
+      if (msg.type === 'reverse') {
+        this.store.reverse();
+        return;
+      }
+      if (
+        msg.type === 'moveItem'
+        && typeof msg.id === 'string'
+        && typeof msg.targetId === 'string'
+        && (msg.position === 'before' || msg.position === 'after')
+      ) {
+        this.store.move(msg.id, msg.targetId, msg.position);
       }
     }));
 
