@@ -1,13 +1,15 @@
 {
-  "name": "opencode-bridge",
-  "displayName": "opencode Bridge",
-  "description": "Minimal local bridge exposing VS Code editor state to opencode over HTTP + MCP.",
+  "name": "cao-agent-bridge",
+  "displayName": "Agent Bridge",
+  "description": "Send VS Code file and line references to Opencode or DSH, with local editor state exposed over HTTP + MCP.",
   "publisher": "local",
   "version": "0.0.1",
   "license": "MIT",
   "icon": "images/icon.png",
   "keywords": [
     "opencode",
+    "dsh",
+    "agent-bridge",
     "ai",
     "bridge",
     "mcp"
@@ -26,18 +28,18 @@
     "commands": [
       {
         "command": "opencodeBridge.insertFileReference",
-        "title": "opencode: Insert File Reference"
+        "title": "Agent Bridge: Insert File Reference"
       },
       {
         "command": "opencodeBridge.showHistory",
-        "title": "opencode: Show Insert History"
+        "title": "Agent Bridge: Show Insert History"
       }
     ],
     "viewsContainers": {
       "panel": [
         {
           "id": "opencodeBridgePanel",
-          "title": "Opencode Bridge",
+          "title": "Agent Bridge",
           "icon": "$(history)"
         }
       ]
@@ -47,13 +49,28 @@
         {
           "type": "webview",
           "id": "opencodeBridge.history",
-          "name": "Opencode Bridge"
+          "name": "Agent Bridge"
         }
       ]
     },
     "configuration": {
-      "title": "opencode Bridge",
+      "title": "Agent Bridge",
       "properties": {
+        "opencodeBridge.agentTarget": {
+          "type": "string",
+          "enum": [
+            "opencode",
+            "dsh",
+            "none"
+          ],
+          "enumDescriptions": [
+            "Send references to the Opencode TUI.",
+            "Send references to the active DSH main conversation input.",
+            "Do not send to an agent; use the clipboard only."
+          ],
+          "default": "opencode",
+          "description": "Agent whose input receives Ctrl+Alt+K references. Select one, or clear the selection to use only the clipboard."
+        },
         "opencodeBridge.copyToClipboard": {
           "type": "boolean",
           "default": true,
@@ -62,7 +79,8 @@
         "opencodeBridge.sendToTui": {
           "type": "boolean",
           "default": true,
-          "description": "Send the generated reference to a matching opencode TUI instance on Ctrl+Alt+K."
+          "deprecationMessage": "Superseded by opencodeBridge.agentTarget. An explicit false is migrated once to no agent.",
+          "description": "Legacy Opencode-only switch; send routing now uses opencodeBridge.agentTarget."
         }
       }
     },

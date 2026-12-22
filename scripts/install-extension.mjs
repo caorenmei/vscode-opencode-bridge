@@ -14,7 +14,8 @@ if (typeof manifest.publisher !== 'string' || typeof manifest.name !== 'string' 
   process.exit(1);
 }
 const extensionId = `${manifest.publisher}.${manifest.name}`;
-const targetDir = path.join(os.homedir(), '.vscode', 'extensions', `${extensionId}-${manifest.version}`);
+const extensionsDir = path.join(os.homedir(), '.vscode', 'extensions');
+const targetDir = path.join(extensionsDir, `${extensionId}-${manifest.version}`);
 
 function removeExisting(target) {
   let stat;
@@ -60,6 +61,14 @@ for (const name of requiredFiles) {
 }
 
 removeExisting(targetDir);
+// The product was previously installed as local.opencode-bridge. Remove those
+// installed copies so the old and new extensions do not both claim Ctrl+Alt+K.
+fs.mkdirSync(extensionsDir, { recursive: true });
+for (const entry of fs.readdirSync(extensionsDir)) {
+  if (entry.startsWith('local.opencode-bridge-')) {
+    removeExisting(path.join(extensionsDir, entry));
+  }
+}
 fs.mkdirSync(targetDir, { recursive: true });
 for (const name of entries) {
   const source = path.join(extensionDir, name);

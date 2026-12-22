@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent Bridge",
+    "description": "接收来自 VS Code 的文件与行号引用，并追加到当前 DSH 主对话输入框。",
+    "detail": "docs/DETAIL.md"
+  }
+}

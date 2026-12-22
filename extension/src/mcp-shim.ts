@@ -12,7 +12,7 @@ import * as readline from 'node:readline';
 
 const LOCK_DIR = path.join(os.homedir(), '.opencode', 'ide');
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = { name: 'opencode-bridge', version: '0.0.1' } as const;
+const SERVER_INFO = { name: 'agent-bridge', version: '0.0.1' } as const;
 
 interface ToolInputSchema {
   type: 'object';
@@ -99,7 +99,7 @@ const TOOLS: ToolDefinition[] = [
 const TOOL_NAMES = new Set(TOOLS.map((tool) => tool.name));
 
 function log(message: string): void {
-  process.stderr.write(`[opencode-bridge] ${message}\n`);
+  process.stderr.write(`[agent-bridge] ${message}\n`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

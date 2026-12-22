@@ -1,6 +1,6 @@
-# vscode-opencode-bridge
+# Agent Bridge
 
-This is a local bridge between VS Code and opencode. It lets file references, selections, and workspace state flow directly into the opencode TUI.
+A local bridge between VS Code and local agent tools. Send the current editor file and line reference to the composer of **Opencode** or **DSH**.
 
 ## Quick Start
 
@@ -9,13 +9,16 @@ npm install
 npm run install-extension
 ```
 
-- Extension: `npm run install-extension` builds and copies the runtime files into `~/.vscode/extensions/` (no links)
-- TUI plugin: use `mklink /J` on Windows or `ln -sfn` on macOS / Linux to mount it
+- VS Code extension: the install script builds and copies it to `~/.vscode/extensions/local.cao-agent-bridge-0.0.1`
+- DSH: add this repository's `dsh-plugin` directory through Plugins
+- Opencode: mount `tui-plugin/` and configure MCP as described in the root README
 - For full details, see [README.md](README.md)
 
 ## Highlights
 
-- Generate file references through a keyboard shortcut
-- Inject references into the opencode TUI composer
-- Read the current VS Code editor state
-- Use local lock files and HTTP for local communication
+- `Ctrl+Alt+K` generates a file reference and only inserts it, without submitting
+- Pick Opencode or DSH with a radio option; at most one is active, and none is allowed
+- The dot after each option shows connection state: green when connected, grey otherwise
+- Only the selected Agent receives a reference; the clipboard is the fallback and the other Agent is never tried automatically
+- History panel with selection, copying, deletion, and ordering
+- Local lock files, HTTP delivery, and the editor-state MCP tools remain available

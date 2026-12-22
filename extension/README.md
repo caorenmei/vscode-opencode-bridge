@@ -1,103 +1,74 @@
-# opencode-bridge
+# Agent Bridge
 
-**VS Code ↔ opencode 桥接**：一键把当前文件引用送进 opencode，并让 opencode 主动读取 VS Code 的编辑器状态。
-
----
+**VS Code ↔ Opencode / DSH 本地桥接**：用 `Ctrl+Alt+K` 把当前文件、行号或行范围送进所选 Agent 的输入框，并保留原有的编辑器状态 MCP 工具。
 
 ## 功能
 
-### 1. 插入文件引用 — `Ctrl+Alt+K`（macOS `Cmd+Alt+K`）
+### 插入引用
 
-按当前选区自动生成引用并送到 opencode：
+按 `Ctrl+Alt+K`（macOS 为 `Cmd+Alt+K`）后，用当前活动编辑器的主选区生成引用：
 
-| 当前选区 | 插入内容 |
-| --- | --- |
-| 无选中 | `@相对路径` |
-| 单行选中 | `@相对路径#L12` |
-| 多行选中 | `@相对路径#L12-30` |
+| 当前选区 | Opencode | DSH |
+| --- | --- | --- |
+| 无选中 | `@相对路径` | `@绝对路径` |
+| 单行选中 | `@相对路径#L12` | `@绝对路径 (line 12)` |
+| 多行选中 | `@相对路径#L12-30` | `@绝对路径 (lines 12-30)` |
 
-### 2. 发送优先级链
+DSH 原生文件提及不带行号，因此文件用 `@` 提及、行号作为紧随其后的文字。含空格的 DSH 路径使用带引号的提及。插入不会自动发送消息，也不会清空已有草稿或抢走 VS Code 焦点。
 
-1. **直连 opencode TUI**（首选）——若选中文件位于某个运行中的 TUI 会话打开目录**或其子目录**内，经本地 HTTP 直接把引用注入该 TUI 的输入框，并提示 `sent to opencode TUI`。
-   - 需安装配套的 **TUI 插件**（本仓库 `tui-plugin/`）。
-   - 采用**严格目录匹配**：文件不在任何 TUI 会话目录内时不会误注入，直接进入下一级。
-   - 可在设置中关闭 `opencodeBridge.sendToTui` 跳过这一步。
-2. **剪贴板兜底** —— 未连接 opencode（没有可匹配/可达的 TUI 实例）时不输出到终端，直接写入剪贴板。
+### 选择目标 Agent
 
-设置项 `opencodeBridge.copyToClipboard`（默认开启）控制每次 `Ctrl+Alt+K` 时是否同时把引用写入剪贴板。
+底部面板的 Agent Bridge 工具栏包含两个单选项：`Opencode` 和 `DSH`。单选框后面的圆点只表示连接状态——绿色为已连接，灰色为未连接，不显示连接文字。
+
+- 最多选择一个 Agent；也可以两个都不选。
+- 点击已选中的项会取消选择。
+- 选择保存在 `opencodeBridge.agentTarget`，取值为 `opencode`、`dsh` 或 `none`，跨重载保留。默认 `opencode`；旧设置 `sendToTui=false` 会迁移为 `none`。
+- 发送只尝试选中的 Agent。未选、所选未连接或发送失败时，不会自动改用另一个 Agent；引用会进入剪贴板兜底（除非关闭 `copyToClipboard` 且本次已经成功写入 Agent）。
 
 ### 历史面板
 
-每次 `Ctrl+Alt+K` 成功后，底部状态栏左侧会弹出仅显示本次引用的小气泡，3 秒后自动消失，点击气泡即可展开底部面板的 `Opencode Bridge` 标签页。
+每次触发都会记录一条历史，底部状态栏气泡短暂显示本次引用。点击气泡或执行 `Agent Bridge: Show Insert History` 展开面板。
 
-历史面板是底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令面板执行 `opencode: Show Insert History`（`opencodeBridge.showHistory`）也可展开该标签页。它列出本次 VS Code 会话内所有 `Ctrl+Alt+K` 产生的引用（`Reload Window` 后仍保留，完全重启后清空）。支持复选框、全选 / 清除选择、`Shift+点击` 区间全选、复制所选、删除所选、清空全部，以及 `Reverse Order` 逆序（再点一次恢复）和拖拽条目调整顺序。面板工具栏还显示 opencode 连接状态（Connected / Disconnected，每 3 秒探测一次）；未连接时无效的 `Ctrl+Alt+K` 触发会静默忽略，不弹提示。
+历史保留在当前 VS Code 会话中（重载窗口后仍在，完全退出后清空）。支持多选、复制、删除、清空、逆序和拖拽排序。面板每 3 秒检查一次两个 Agent 的连接状态。
 
-### 3. 本地 HTTP 服务 + MCP 工具
+### 编辑器状态 MCP
 
-扩展激活后在 `127.0.0.1` 随机端口启动一个**仅监听本机**的 HTTP 服务（`POST /rpc`，Bearer 令牌鉴权），并把连接信息写入 `%USERPROFILE%\.opencode\ide\<pid>.json`。
+扩展在本机 `127.0.0.1` 随机端口提供带令牌的 HTTP `/rpc`，并写入原来的 `%USERPROFILE%\.opencode\ide\<pid>.json` 供 opencode 的 `mcp-shim.js` 发现。MCP 工具继续提供：
 
-配套的 stdio MCP 服务器（`mcp-shim.js`）据此向 opencode 暴露三个工具，让 opencode 能主动读取编辑器状态：
-
-| 工具 | 作用 |
+| 工具 | 返回内容 |
 | --- | --- |
-| `getCurrentSelection` | 当前选区：文件、行号范围、选中文本 |
-| `getOpenEditors` | 当前打开过的编辑器文件列表 |
+| `getCurrentSelection` | 当前选区的文件、绝对路径、起止行号、是否为空、选中文本 |
+| `getOpenEditors` | 当前可见的编辑器文件列表及活跃项 |
 | `getWorkspaceFolders` | 工作区根目录列表 |
 
----
-
-## 环境要求
-
-- **opencode CLI ≥ 2.0**
-- **VS Code ≥ 1.85.0**
-- Node.js 18+（构建时需要；扩展宿主已自带运行时）
+这些 MCP 工具仍由 opencode 使用；DSH 的文件与行号投递走新的 DSH 插件。
 
 ## 安装
 
-**① 安装扩展** —— 在仓库根目录执行 `npm run install-extension`，会构建并把运行时文件复制到 `%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1`（不使用链接）。
+要求 VS Code ≥ 1.85.0、Node.js 18+，以及按所选目标安装的 Opencode TUI 插件或 DSH 插件。
 
-**② 安装配套 TUI 插件**（可选；直连注入需要它）——同样用 junction 暴露给 opencode 全局配置目录（命令在仓库根目录执行）：
-
-```cmd
-mklink /J "%USERPROFILE%\.config\opencode\plugins\tui-append-http" "%CD%\tui-plugin"
-```
-
-并在 `%USERPROFILE%\.config\opencode\cli.json` 中登记（该相对路径以 `cli.json` 所在目录为基准）：
+1. 在仓库根目录执行 `npm run install-extension`。它构建并将运行时文件复制到 `%USERPROFILE%\.vscode\extensions\local.cao-agent-bridge-0.0.1`，同时移除旧的 `local.opencode-bridge-*` 安装副本。若 VS Code 仍列出旧标识，请执行 `code --uninstall-extension local.opencode-bridge`。
+2. 在 DSH 的 **Plugins → Add plugin** 添加本仓库的 `dsh-plugin` 目录，或使用 DSH 的 `plugin_manager` 安装本地 bundle。DSH 的 Web GUI 需通过本机 HTTP 提供（当前 DSH 桌面环境即如此）；通过 `file://` 加载的独立 Electron 窗口不支持此桥接。
+3. 若使用 Opencode，继续按仓库根 README 安装 `tui-plugin/`，并在 `opencode.json` 注册 `mcp-shim.js`。MCP 服务器路径使用新的扩展目录：
 
 ```json
-"plugins": ["oh-my-opencode-slim", "./plugins/tui-append-http"]
+"command": [
+  "node",
+  "C:\\Users\\<you>\\.vscode\\extensions\\local.cao-agent-bridge-0.0.1\\mcp-shim.js"
+]
 ```
 
-**③ 注册 MCP 服务器** —— 在 opencode 全局配置 `%USERPROFILE%\.config\opencode\opencode.json` 中添加（命令路径指向 junction）：
+修改源码后执行 `npm run install-extension` 并执行 `Developer: Reload Window`。DSH 页面刷新后加载最新的浏览器端模块。
 
-```json
-{
-  "mcp": {
-    "servers": {
-      "vscode": {
-        "type": "local",
-        "command": ["node", "%USERPROFILE%\\.vscode\\extensions\\local.opencode-bridge-0.0.1\\mcp-shim.js"],
-        "enabled": true
-      }
-    }
-  }
-}
-```
-
-> `opencode.json` 不会展开环境变量，上面的 `%USERPROFILE%` 只是占位；实际写入时需替换为真实绝对路径。
-
-**④ 生效** —— 重启 VS Code（或执行 `Developer: Reload Window`），并重新打开 opencode 会话以拉起 MCP 服务器。
-
-## 从源码构建
-
-扩展只加载 JavaScript，TypeScript 源码（`src/`）需先编译出 `extension.js` / `mcp-shim.js`：
+## 开发
 
 ```bash
 npm install
-npm run build   # extension/src/ -> extension/extension.js + extension/mcp-shim.js
-npm run check   # 类型检查（extension/ 与 tui-plugin/，strict）
+npm run check
+npm test
+npm run build
 ```
 
-## 许可证
+源码在 `extension/src/`。扩展仍使用历史命令、视图、配置和存储键 `opencodeBridge.*`，避免破坏已有配置；产品名称和新 manifest 名称为 `Agent Bridge` / `cao-agent-bridge`。
 
-本项目以 **MIT** 许可证发布，全文见仓库中的 `LICENSE` 文件。
+本项目以 MIT 许可证发布，全文见 `LICENSE`。

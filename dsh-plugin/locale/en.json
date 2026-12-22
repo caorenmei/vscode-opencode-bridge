@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent Bridge",
+    "description": "Receives file and line references from VS Code and appends them to the active DSH composer.",
+    "detail": "docs/DETAIL.md"
+  }
+}

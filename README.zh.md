@@ -1,6 +1,6 @@
-# vscode-opencode-bridge
+# Agent Bridge
 
-这是一个连接 VS Code 与 opencode 的本地桥接项目，核心目标是让编辑器中的文件引用、选区和当前工作区状态能直接进入 opencode TUI。
+这是连接 VS Code 与本机 Agent 工具的轻量桥接，支持把当前编辑器的文件与行号引用送进 **Opencode** 或 **DSH** 的输入框。
 
 ## 快速开始
 
@@ -9,15 +9,16 @@ npm install
 npm run install-extension
 ```
 
-- 扩展：`npm run install-extension` 构建并把运行时文件复制到 `~/.vscode/extensions/`（不使用链接）
-- TUI 插件：Windows 使用 `mklink /J`，macOS / Linux 使用 `ln -sfn` 挂载
+- VS Code 扩展：安装脚本会构建并复制到 `~/.vscode/extensions/local.cao-agent-bridge-0.0.1`
+- DSH：在 Plugins 中添加本仓库的 `dsh-plugin` 目录
+- Opencode：按根 README 挂载 `tui-plugin/` 并配置 MCP
 - 更多详情请见 [README.md](README.md)
 
 ## 功能概览
 
-- 通过快捷键生成文件引用
-- 历史面板：查看本次会话的引用记录，支持多选复制/删除/清空
-- 将引用插入 opencode TUI 输入框
-- 直接读取 VS Code 当前编辑器状态
-- 通过本地锁文件和 HTTP 协议完成本机通信
-
+- 按 `Ctrl+Alt+K` 生成文件引用，只插入、不自动发送
+- 面板用单选框选择 Opencode 或 DSH，最多选一个，也可都不选
+- 单选框后的圆点显示连接状态：绿色已连接，灰色未连接
+- 只向所选 Agent 发送；未选或失败时用剪贴板兜底，不切换到另一个 Agent
+- 历史面板：查看本次会话的引用记录，支持多选复制、删除、清空与排序
+- 保留编辑器状态 MCP 工具和本地锁文件/HTTP 协议

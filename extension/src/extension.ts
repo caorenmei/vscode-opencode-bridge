@@ -13,8 +13,23 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import {
+  getDshConnectionStatus,
+  listDshInstances,
+  sendDshReference,
+  type DshDeliveryResult
+} from './dshClient';
 import { HistoryStore } from './history';
 import { HistoryViewProvider } from './historyPanel';
+import {
+  formatDshReference,
+  formatOpencodeReference,
+  matchesDirectory,
+  parseAgentTarget,
+  type AgentTarget,
+  type ConnectionStatus,
+  type ReferenceRange
+} from './targets';
 
 const LOCK_DIR = path.join(os.homedir(), '.opencode', 'ide');
 const TUI_LOCK_PREFIX = 'tui-';
@@ -210,7 +225,7 @@ function writeLockFile(port: number): void {
     fs.writeFileSync(lockFilePath, JSON.stringify(payload, null, 2), 'utf8');
   } catch (err) {
     lockFilePath = undefined;
-    console.error('[opencode-bridge] failed to write lock file:', err);
+    console.error('[agent-bridge] failed to write lock file:', err);
   }
 }
 
@@ -237,21 +252,13 @@ function stopServer(): void {
   removeLockFile();
 }
 
-function buildReference(editor: vscode.TextEditor): string {
-  const file = relativePath(editor.document.uri);
+function selectionRange(editor: vscode.TextEditor): ReferenceRange | undefined {
   const selection = editor.selection;
-  if (selection.isEmpty) return `@${file}`;
-  const start = selection.start.line + 1;
-  const end = selection.end.line + 1;
-  if (start === end) return `@${file}#L${start}`;
-  return `@${file}#L${start}-${end}`;
-}
-
-function normalizePath(value: string): string {
-  if (value.length === 0) return '';
-  let normalized = toPosix(value).toLowerCase();
-  if (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
-  return normalized;
+  if (selection.isEmpty) return undefined;
+  return {
+    startLine: selection.start.line + 1,
+    endLine: selection.end.line + 1
+  };
 }
 
 function isAlivePid(pid: unknown): pid is number {
@@ -312,14 +319,10 @@ function listTuiInstances(): TuiLockFile[] {
 // workspace folder, so a TUI session opened elsewhere is never injected into.
 // Segment-boundary comparison keeps "foo/bar2" from matching "foo/bar".
 function matchTuiInstances(instances: TuiLockFile[], filePath: string): TuiLockFile[] {
-  const file = normalizePath(filePath);
-  if (!file) return [];
   const matches: Array<{ instance: TuiLockFile; depth: number }> = [];
   for (const instance of instances) {
-    const dir = normalizePath(instance.directory);
-    if (!dir) continue;
-    if (file !== dir && !file.startsWith(dir + '/')) continue;
-    matches.push({ instance, depth: dir.length });
+    if (!matchesDirectory(filePath, instance.directory)) continue;
+    matches.push({ instance, depth: instance.directory.length });
   }
   // Most specific (longest) directory wins; ties fall back to newest instance.
   matches.sort((a, b) => {
@@ -366,7 +369,7 @@ async function checkTuiHealth(port: number): Promise<boolean> {
   }
 }
 
-async function getConnectionStatus(): Promise<{ connected: boolean; count: number }> {
+async function getOpencodeConnectionStatus(): Promise<ConnectionStatus['opencode']> {
   const instances = listTuiInstances();
   if (instances.length === 0) return { connected: false, count: 0 };
   const results = await Promise.all(instances.map((instance) => checkTuiHealth(instance.port)));
@@ -382,16 +385,53 @@ async function sendToTuiGateways(text: string, editor: vscode.TextEditor): Promi
   return false;
 }
 
+async function getConnectionStatus(): Promise<ConnectionStatus> {
+  const [opencode, dsh] = await Promise.all([
+    getOpencodeConnectionStatus(),
+    getDshConnectionStatus(listDshInstances())
+  ]);
+  return { opencode, dsh };
+}
+
+function getAgentTarget(): AgentTarget {
+  const configuration = vscode.workspace.getConfiguration('opencodeBridge');
+  return parseAgentTarget(configuration.get<unknown>('agentTarget', 'opencode'));
+}
+
+async function setAgentTarget(target: AgentTarget): Promise<void> {
+  await vscode.workspace.getConfiguration('opencodeBridge').update(
+    'agentTarget',
+    target,
+    vscode.ConfigurationTarget.Global
+  );
+}
+
+/**
+ * The old boolean controlled only opencode. Preserve an explicit opt-out once,
+ * while leaving every other user on the new default (opencode).
+ */
+async function migrateLegacyTarget(): Promise<void> {
+  const configuration = vscode.workspace.getConfiguration('opencodeBridge');
+  const inspected = configuration.inspect<unknown>('agentTarget');
+  const hasExplicitTarget = inspected?.globalValue !== undefined
+    || inspected?.workspaceValue !== undefined
+    || inspected?.workspaceFolderValue !== undefined;
+  if (hasExplicitTarget) return;
+  if (configuration.get<boolean>('sendToTui', true) === false) {
+    await configuration.update('agentTarget', 'none', vscode.ConfigurationTarget.Global);
+  }
+}
+
 const BUBBLE_DURATION_MS = 3000;
 const BUBBLE_MAX_CHARS = 60;
 
-function showHistoryBubble(reference: string): void {
+function showHistoryBubble(reference: string, destination: string): void {
   if (!bubbleItem) return;
   const label = reference.length > BUBBLE_MAX_CHARS
     ? reference.slice(0, BUBBLE_MAX_CHARS - 1) + '…'
     : reference;
   bubbleItem.text = `$(history) ${label}`;
-  bubbleItem.tooltip = `opencode-bridge: ${reference}\nClick to open history panel`;
+  bubbleItem.tooltip = `Agent Bridge: ${reference}\n${destination}\nClick to open history panel`;
   bubbleItem.command = 'opencodeBridge.showHistory';
   bubbleItem.show();
   if (bubbleTimer) clearTimeout(bubbleTimer);
@@ -409,35 +449,49 @@ async function insertFileReference(): Promise<void> {
     || !vscode.workspace.getWorkspaceFolder(editor.document.uri)
   ) {
     const status = await getConnectionStatus();
-    if (status.connected) {
-      vscode.window.showWarningMessage('opencode-bridge: no active editor / file not in workspace');
+    if (status.opencode.connected || status.dsh.connected) {
+      vscode.window.showWarningMessage('Agent Bridge: no active editor / file not in workspace');
     }
     return;
   }
-  const reference = buildReference(editor);
-  const text = reference + ' ';
-  historyStore?.add(reference, text);
-  showHistoryBubble(reference);
-
   const config = vscode.workspace.getConfiguration('opencodeBridge');
-  const copyToClipboard = config.get<boolean>('copyToClipboard', true);
-  const sendToTui = config.get<boolean>('sendToTui', true);
-  const clipboardCopy: Thenable<void> = copyToClipboard
-    ? vscode.env.clipboard.writeText(text)
-    : Promise.resolve();
+  const target = getAgentTarget();
+  const file = relativePath(editor.document.uri);
+  const range = selectionRange(editor);
+  const opencodeReference = formatOpencodeReference(file, range);
+  const dshReference = formatDshReference(editor.document.uri.fsPath, file, range);
+  const outputReference = target === 'dsh' ? dshReference : opencodeReference;
+  const text = outputReference + ' ';
+  historyStore?.add(opencodeReference, text);
 
-  if (sendToTui && await sendToTuiGateways(text, editor)) {
-    await clipboardCopy;
-    return;
+  const copyToClipboard = config.get<boolean>('copyToClipboard', true);
+  let sent = false;
+  let destination = 'Copied to clipboard';
+  if (target === 'opencode') {
+    sent = await sendToTuiGateways(text, editor);
+    if (sent) destination = 'Sent to Opencode';
+  } else if (target === 'dsh') {
+    const result: DshDeliveryResult = await sendDshReference(
+      listDshInstances(),
+      crypto.randomUUID(),
+      editor.document.uri.fsPath,
+      outputReference
+    );
+    sent = result.status === 'delivered';
+    if (sent) destination = 'Sent to DSH';
+    else if (result.status === 'timeout') destination = 'Copied to clipboard (DSH delivery not confirmed)';
   }
 
-  await (copyToClipboard ? clipboardCopy : vscode.env.clipboard.writeText(text));
+  if (copyToClipboard || !sent) {
+    await vscode.env.clipboard.writeText(text);
+  }
+  showHistoryBubble(opencodeReference, destination);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
   const httpServer = http.createServer((req, res) => {
     onRequest(req, res).catch((err: unknown) => {
-      console.error('[opencode-bridge] request failed:', err);
+      console.error('[agent-bridge] request failed:', err);
       if (res.headersSent) {
         res.end();
         return;
@@ -448,7 +502,7 @@ export function activate(context: vscode.ExtensionContext): void {
   server = httpServer;
 
   httpServer.on('error', (err: Error) => {
-    console.error('[opencode-bridge] server error:', err);
+    console.error('[agent-bridge] server error:', err);
   });
 
   context.subscriptions.push({
@@ -467,7 +521,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  item.name = 'opencode-bridge';
+  item.name = 'Agent Bridge';
   bubbleItem = item;
   context.subscriptions.push(item, {
     dispose(): void {
@@ -478,7 +532,10 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('opencodeBridge.history', new HistoryViewProvider(store, getConnectionStatus)),
+    vscode.window.registerWebviewViewProvider(
+      'opencodeBridge.history',
+      new HistoryViewProvider(store, getConnectionStatus, getAgentTarget, setAgentTarget)
+    ),
     vscode.commands.registerCommand('opencodeBridge.insertFileReference', insertFileReference),
     vscode.commands.registerCommand('opencodeBridge.showHistory', () => {
       void vscode.commands.executeCommand('opencodeBridge.history.focus');
@@ -489,8 +546,9 @@ export function activate(context: vscode.ExtensionContext): void {
     const address = httpServer.address();
     const port = address && typeof address === 'object' ? address.port : 0;
     writeLockFile(port);
-    console.log(`[opencode-bridge] listening on 127.0.0.1:${port} (lock: ${lockFilePath})`);
+    console.log(`[agent-bridge] listening on 127.0.0.1:${port} (lock: ${lockFilePath})`);
   });
+  void migrateLegacyTarget();
 }
 
 export function deactivate(): void {

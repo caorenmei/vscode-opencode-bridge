@@ -1,6 +1,12 @@
 import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import type { HistoryStore } from './history';
+import {
+  EMPTY_CONNECTION_STATUS,
+  isAgentTarget,
+  type AgentTarget,
+  type ConnectionStatus
+} from './targets';
 
 function buildHtml(webview: vscode.Webview): string {
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -10,7 +16,7 @@ function buildHtml(webview: vscode.Webview): string {
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>opencode History</title>
+<title>Agent Bridge History</title>
 <style>
   body {
     margin: 0;
@@ -34,15 +40,52 @@ function buildHtml(webview: vscode.Webview): string {
   }
   .summary { margin-right: auto; opacity: 0.85; }
   .status { opacity: 0.85; }
-  .conn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .conn .dot {
+  .agents { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .agents .agent-choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 5px;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    cursor: pointer;
+    line-height: 18px;
+  }
+  .agents .agent-choice:hover { background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2)); }
+  .agents .agent-choice:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  .agent-choice .radio-mark {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--vscode-radio-inactiveBorder, var(--vscode-descriptionForeground, #888888));
+    border-radius: 50%;
+  }
+  .agent-choice .radio-mark::after {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--vscode-radio-activeForeground, var(--vscode-button-background, #007acc));
+    transform: scale(0);
+  }
+  .agent-choice[aria-checked="true"] .radio-mark { border-color: var(--vscode-radio-activeForeground, var(--vscode-button-background, #007acc)); }
+  .agent-choice[aria-checked="true"] .radio-mark::after { transform: scale(1); }
+  .agent-choice .agent-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--vscode-disabledForeground, #888888);
+    opacity: 0.7;
   }
-  .conn.connected .dot { background: var(--vscode-testing-iconPassed, #3fb950); }
-  .conn.disconnected .dot { background: var(--vscode-testing-iconFailed, #f14c4c); }
+  .agent-choice[data-connected="true"] .agent-dot {
+    background: var(--vscode-testing-iconPassed, #3fb950);
+    opacity: 1;
+  }
   button {
     color: var(--vscode-button-secondaryForeground);
     background: var(--vscode-button-secondaryBackground);
@@ -85,7 +128,14 @@ function buildHtml(webview: vscode.Webview): string {
 </head>
 <body>
 <div class="toolbar">
-  <span class="conn" id="connection"><span class="dot"></span><span id="connectionText">opencode: checking…</span></span>
+  <div class="agents" id="agents" role="radiogroup" aria-label="Agent tool">
+    <button type="button" class="agent-choice" data-agent="opencode" role="radio" aria-checked="false">
+      <span class="radio-mark" aria-hidden="true"></span><span>Opencode</span><span class="agent-dot" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="agent-choice" data-agent="dsh" role="radio" aria-checked="false">
+      <span class="radio-mark" aria-hidden="true"></span><span>DSH</span><span class="agent-dot" aria-hidden="true"></span>
+    </button>
+  </div>
   <span class="summary" id="summary"></span>
   <span class="status" id="status"></span>
   <button id="reverse">Reverse Order</button>
@@ -103,8 +153,8 @@ function buildHtml(webview: vscode.Webview): string {
   const list = document.getElementById('list');
   const empty = document.getElementById('empty');
   const summary = document.getElementById('summary');
-  const connection = document.getElementById('connection');
-  const connectionText = document.getElementById('connectionText');
+  const agents = document.getElementById('agents');
+  const agentButtons = Array.from(agents.querySelectorAll('.agent-choice'));
   const status = document.getElementById('status');
   const btnReverse = document.getElementById('reverse');
   const btnSelectAll = document.getElementById('selectAll');
@@ -121,6 +171,8 @@ function buildHtml(webview: vscode.Webview): string {
   let dropHint = null;
   let pointerOnCheckbox = false;
   let suppressClick = false;
+  let currentTarget = 'opencode';
+  let currentConnection = null;
 
   function findIndex(id) {
     for (let i = 0; i < items.length; i++) {
@@ -161,17 +213,40 @@ function buildHtml(webview: vscode.Webview): string {
     render();
   }
 
-  function updateConnection(status) {
-    const connected = !!(status && status.connected);
-    const count = status && typeof status.count === 'number' ? status.count : 0;
-    connection.classList.toggle('connected', connected);
-    connection.classList.toggle('disconnected', !connected);
-    connectionText.textContent = connected
-      ? 'opencode: Connected (' + count + ')'
-      : 'opencode: Disconnected';
-    connection.title = connected
-      ? 'opencode TUI connected (' + count + ' instance(s))'
-      : 'opencode TUI not connected';
+  function renderAgents() {
+    for (const button of agentButtons) {
+      const agent = button.dataset.agent;
+      const selected = currentTarget === agent;
+      const connected = !!(currentConnection
+        && currentConnection[agent]
+        && currentConnection[agent].connected);
+      const name = agent === 'dsh' ? 'DSH' : 'Opencode';
+      button.setAttribute('aria-checked', selected ? 'true' : 'false');
+      button.dataset.connected = connected ? 'true' : 'false';
+      button.setAttribute(
+        'aria-label',
+        name + ', ' + (connected ? 'connected' : 'not connected') + ', ' + (selected ? 'selected' : 'not selected')
+      );
+      const selectedTabStop = currentTarget === 'none' ? agent === 'opencode' : selected;
+      button.tabIndex = selectedTabStop ? 0 : -1;
+    }
+  }
+
+  function chooseAgent(agent) {
+    const next = currentTarget === agent ? 'none' : agent;
+    currentTarget = next;
+    renderAgents();
+    vscode.postMessage({ type: 'setTarget', target: next });
+  }
+
+  function updateConnection(value) {
+    currentConnection = value && typeof value === 'object' ? value : null;
+    renderAgents();
+  }
+
+  function updateTarget(value) {
+    currentTarget = value === 'opencode' || value === 'dsh' || value === 'none' ? value : 'opencode';
+    renderAgents();
   }
 
   function showStatus(text) {
@@ -330,6 +405,21 @@ function buildHtml(webview: vscode.Webview): string {
     if (items.length === 0) return;
     vscode.postMessage({ type: 'clearAll' });
   });
+  agents.addEventListener('click', function (ev) {
+    const button = ev.target instanceof Element ? ev.target.closest('.agent-choice') : null;
+    if (!button || !button.dataset.agent) return;
+    chooseAgent(button.dataset.agent);
+  });
+  agents.addEventListener('keydown', function (ev) {
+    const button = ev.target instanceof Element ? ev.target.closest('.agent-choice') : null;
+    if (!button || !button.dataset.agent) return;
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight' && ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    ev.preventDefault();
+    const nextAgent = button.dataset.agent === 'opencode' ? 'dsh' : 'opencode';
+    chooseAgent(nextAgent);
+    const nextButton = agents.querySelector('.agent-choice[data-agent="' + nextAgent + '"]');
+    if (nextButton) nextButton.focus();
+  });
 
   document.addEventListener('keydown', function (ev) {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'a') {
@@ -354,11 +444,14 @@ function buildHtml(webview: vscode.Webview): string {
       render();
     } else if (msg.type === 'connection') {
       updateConnection(msg.status);
+    } else if (msg.type === 'target') {
+      updateTarget(msg.target);
     } else if (msg.type === 'status' && typeof msg.text === 'string') {
       showStatus(msg.text);
     }
   });
 
+  renderAgents();
   render();
   vscode.postMessage({ type: 'ready' });
 })();
@@ -371,17 +464,14 @@ function pushUpdate(view: vscode.WebviewView, store: HistoryStore): void {
   void view.webview.postMessage({ type: 'update', items: store.getItems() });
 }
 
-export interface ConnectionStatus {
-  connected: boolean;
-  count: number;
-}
-
 const CONNECTION_POLL_MS = 3000;
 
 export class HistoryViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly store: HistoryStore,
-    private readonly getConnectionStatus: () => Promise<ConnectionStatus>
+    private readonly getConnectionStatus: () => Promise<ConnectionStatus>,
+    private readonly getAgentTarget: () => AgentTarget,
+    private readonly setAgentTarget: (target: AgentTarget) => Promise<void>
   ) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
@@ -396,22 +486,41 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
         },
         () => {
           if (!disposed) {
-            void view.webview.postMessage({ type: 'connection', status: { connected: false, count: 0 } });
+            void view.webview.postMessage({ type: 'connection', status: EMPTY_CONNECTION_STATUS });
           }
         }
       );
+    };
+    const pushTarget = (): void => {
+      if (!disposed) {
+        void view.webview.postMessage({ type: 'target', target: this.getAgentTarget() });
+      }
     };
     const pollTimer = setInterval(pushConnection, CONNECTION_POLL_MS);
 
     const subscriptions: vscode.Disposable[] = [];
     subscriptions.push({ dispose: () => { disposed = true; clearInterval(pollTimer); } });
     subscriptions.push(this.store.onDidChange(() => pushUpdate(view, this.store)));
+    subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('opencodeBridge.agentTarget')) pushTarget();
+    }));
     subscriptions.push(view.webview.onDidReceiveMessage((message: unknown) => {
       if (typeof message !== 'object' || message === null) return;
       const msg = message as Record<string, unknown>;
       if (msg.type === 'ready') {
         pushUpdate(view, this.store);
         pushConnection();
+        pushTarget();
+        return;
+      }
+      if (msg.type === 'setTarget' && isAgentTarget(msg.target)) {
+        void this.setAgentTarget(msg.target).then(
+          () => pushTarget(),
+          () => {
+            pushTarget();
+            void view.webview.postMessage({ type: 'status', text: 'Unable to save target selection' });
+          }
+        );
         return;
       }
       if (msg.type === 'copySelected' && Array.isArray(msg.ids)) {
@@ -447,6 +556,7 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     }));
 
     pushConnection();
+    pushTarget();
     view.onDidDispose(() => {
       for (const subscription of subscriptions) subscription.dispose();
     });
