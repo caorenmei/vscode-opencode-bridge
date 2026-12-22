@@ -76,6 +76,11 @@ export function formatOpencodeReference(relativePath: string, range?: ReferenceR
   return `@${toPosix(relativePath)}${rangeSuffix(range)}`;
 }
 
+/** Join standard references for the clipboard, keeping the existing trailing space. */
+export function formatClipboardReferences(references: readonly string[]): string {
+  return references.map((reference) => `${reference} `).join('');
+}
+
 function dshLineText(range: ReferenceRange | undefined): string {
   if (!range) return '';
   if (range.startLine === range.endLine) return `(line ${range.startLine})`;

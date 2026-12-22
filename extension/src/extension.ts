@@ -23,6 +23,7 @@ import { HistoryStore } from './history';
 import { HistoryViewProvider } from './historyPanel';
 import {
   buildDshReference,
+  formatClipboardReferences,
   formatOpencodeReference,
   matchesDirectory,
   parseAgentTarget,
@@ -441,6 +442,7 @@ async function insertFileReference(): Promise<void> {
   const dshReference = buildDshReference(editor.document.uri.fsPath, file, range);
   const outputReference = target === 'dsh' ? dshReference.text : opencodeReference;
   const text = outputReference + ' ';
+  const clipboardText = formatClipboardReferences([opencodeReference]);
   historyStore?.add(opencodeReference, text);
 
   const copyToClipboard = config.get<boolean>('copyToClipboard', true);
@@ -461,7 +463,7 @@ async function insertFileReference(): Promise<void> {
   }
 
   if (copyToClipboard || !sent) {
-    await vscode.env.clipboard.writeText(text);
+    await vscode.env.clipboard.writeText(clipboardText);
   }
 }
 

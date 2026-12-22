@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import type { HistoryStore } from './history';
 import {
   EMPTY_CONNECTION_STATUS,
+  formatClipboardReferences,
   isAgentTarget,
   type AgentTarget,
   type ConnectionStatus
@@ -525,7 +526,9 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       }
       if (msg.type === 'copySelected' && Array.isArray(msg.ids)) {
         const ids = new Set(msg.ids.filter((id): id is string => typeof id === 'string'));
-        const text = this.store.getItems().filter((item) => ids.has(item.id)).map((item) => item.text).join('');
+        const text = formatClipboardReferences(
+          this.store.getItems().filter((item) => ids.has(item.id)).map((item) => item.reference)
+        );
         if (text.length === 0) return;
         void vscode.env.clipboard.writeText(text).then(() => {
           void view.webview.postMessage({ type: 'status', text: `Copied ${ids.size} item(s)` });

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   buildDshReference,
+  formatClipboardReferences,
   formatDshReference,
   formatOpencodeReference,
   matchesDirectory,
@@ -14,6 +15,15 @@ test('opencode references keep the existing relative path and line format', () =
   assert.equal(formatOpencodeReference('src/app.ts'), '@src/app.ts');
   assert.equal(formatOpencodeReference('src\\app.ts', { startLine: 12, endLine: 12 }), '@src/app.ts#L12');
   assert.equal(formatOpencodeReference('src\\app.ts', { startLine: 12, endLine: 20 }), '@src/app.ts#L12-20');
+});
+
+test('clipboard references always use the standard relative format', () => {
+  const single = formatOpencodeReference('src/app.ts', { startLine: 7, endLine: 7 });
+  const range = formatOpencodeReference('src/app.ts', { startLine: 7, endLine: 12 });
+  const plain = formatOpencodeReference('README.md');
+  assert.equal(formatClipboardReferences([single]), '@src/app.ts#L7 ');
+  assert.equal(formatClipboardReferences([range, plain]), '@src/app.ts#L7-12 @README.md ');
+  assert.equal(formatClipboardReferences([]), '');
 });
 
 test('DSH references use a native absolute mention plus separate line text', () => {

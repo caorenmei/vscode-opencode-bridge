@@ -26,7 +26,9 @@
 | 单行 | `@src/a.ts#L12` | `@D:\repo\src\a.ts (line 12)` |
 | 多行 | `@src/a.ts#L12-30` | `@D:\repo\src\a.ts (lines 12-30)` |
 
-DSH 使用原生结构化文件引用，chip 标签按当前 DSH 会话工作目录分层显示：文件在工作目录内时显示相对路径（如 `src/app.ts`）；在工作目录外但在用户主目录内时显示 `~/` 开头的路径（如 `~/source/repos/app.ts`）；其他情况显示完整绝对路径（如 `D:\other\project\app.ts`）。chip 的底层引用始终保留完整 `@D:\repo\README.md`，复制与发送也使用完整路径。DSH 原生 chip 的悬停提示只显示 chip 标签本身，完整路径在复制和发送内容中。DSH 的原生引用没有行号字段，因此行号作为 chip 后的普通文字，例如显示 `src/app.ts` chip，后接 `(lines 12-30)`。含空格路径使用 `@"D:\repo\my file.ts" (line 12)`；无法安全表达为提及的路径退回带行号的普通文本。opencode 格式保持不变。
+剪贴板始终使用 Opencode 标准格式（上表的 `@相对路径`，有选区时带 `#L` 行号），与当前目标无关；历史面板的 Copy Selected 也使用该格式。
+
+DSH 使用原生结构化文件引用，chip 标签按当前 DSH 会话工作目录分层显示：文件在工作目录内时显示相对路径（如 `src/app.ts`）；在工作目录外但在用户主目录内时显示 `~/` 开头的路径（如 `~/source/repos/app.ts`）；其他情况显示完整绝对路径（如 `D:\other\project\app.ts`）。chip 的底层引用始终保留完整 `@D:\repo\README.md`，发送到 DSH 的文本也使用完整路径。DSH 原生 chip 的悬停提示只显示 chip 标签本身，完整路径在发送给 DSH 的内容中。DSH 的原生引用没有行号字段，因此行号作为 chip 后的普通文字，例如显示 `src/app.ts` chip，后接 `(lines 12-30)`。含空格路径使用 `@"D:\repo\my file.ts" (line 12)`；无法安全表达为提及的路径退回带行号的普通文本。OpenCode 输入框格式保持不变。
 
 DSH 端不再要求所选文件位于当前 DSH 会话的工作目录内；任何 VS Code 工作区里的文件都可以发到当前主输入框。插入使用 DSH 自己的引用插入 API，保留已有文本与引用 chip，不调用 `submit()`，也不改变焦点。
 
