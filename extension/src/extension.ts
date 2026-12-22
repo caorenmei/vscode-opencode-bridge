@@ -87,8 +87,6 @@ interface RpcOutcome {
 let server: http.Server | undefined;
 let lockFilePath: string | undefined;
 let historyStore: HistoryStore | undefined;
-let bubbleItem: vscode.StatusBarItem | undefined;
-let bubbleTimer: NodeJS.Timeout | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -422,25 +420,6 @@ async function migrateLegacyTarget(): Promise<void> {
   }
 }
 
-const BUBBLE_DURATION_MS = 3000;
-const BUBBLE_MAX_CHARS = 60;
-
-function showHistoryBubble(reference: string, destination: string): void {
-  if (!bubbleItem) return;
-  const label = reference.length > BUBBLE_MAX_CHARS
-    ? reference.slice(0, BUBBLE_MAX_CHARS - 1) + '…'
-    : reference;
-  bubbleItem.text = `$(history) ${label}`;
-  bubbleItem.tooltip = `Agent Bridge: ${reference}\n${destination}\nClick to open history panel`;
-  bubbleItem.command = 'opencodeBridge.showHistory';
-  bubbleItem.show();
-  if (bubbleTimer) clearTimeout(bubbleTimer);
-  bubbleTimer = setTimeout(() => {
-    bubbleTimer = undefined;
-    bubbleItem?.hide();
-  }, BUBBLE_DURATION_MS);
-}
-
 async function insertFileReference(): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (
@@ -466,10 +445,8 @@ async function insertFileReference(): Promise<void> {
 
   const copyToClipboard = config.get<boolean>('copyToClipboard', true);
   let sent = false;
-  let destination = 'Copied to clipboard';
   if (target === 'opencode') {
     sent = await sendToTuiGateways(text, editor);
-    if (sent) destination = 'Sent to Opencode';
   } else if (target === 'dsh') {
     const result: DshDeliveryResult = await sendDshReference(
       listDshInstances(),
@@ -481,14 +458,11 @@ async function insertFileReference(): Promise<void> {
         : undefined
     );
     sent = result.status === 'delivered';
-    if (sent) destination = 'Sent to DSH';
-    else if (result.status === 'timeout') destination = 'Copied to clipboard (DSH delivery not confirmed)';
   }
 
   if (copyToClipboard || !sent) {
     await vscode.env.clipboard.writeText(text);
   }
-  showHistoryBubble(opencodeReference, destination);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -520,17 +494,6 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push({
     dispose(): void {
       if (historyStore === store) historyStore = undefined;
-    }
-  });
-
-  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
-  item.name = 'Agent Bridge';
-  bubbleItem = item;
-  context.subscriptions.push(item, {
-    dispose(): void {
-      if (bubbleTimer) clearTimeout(bubbleTimer);
-      bubbleTimer = undefined;
-      if (bubbleItem === item) bubbleItem = undefined;
     }
   });
 
