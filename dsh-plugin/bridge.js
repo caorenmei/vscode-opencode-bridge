@@ -1,4 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 export const ROUTE_PREFIX = '/my-vscode-agent-bridge';
@@ -13,6 +14,7 @@ export const ROUTES = {
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_TEXT_LENGTH = 32 * 1024;
 const MAX_ID_LENGTH = 200;
+const MAX_NATIVE_LABEL_LENGTH = 4096;
 const DEFAULT_ACK_TIMEOUT_MS = 1500;
 const DEFAULT_TOTAL_TIMEOUT_MS = 2500;
 const DEFAULT_HEARTBEAT_MS = 15000;
@@ -79,6 +81,34 @@ function isLoopbackRoot(root) {
 
 function validIdentifier(value, maxLength) {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength;
+}
+
+function relativeInside(root, filePath) {
+  if (typeof root !== 'string' || root.length === 0) return undefined;
+  const relative = path.relative(path.resolve(root), path.resolve(filePath));
+  if (!relative
+    || relative === '.'
+    || relative === '..'
+    || relative.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relative)) {
+    return undefined;
+  }
+  return relative;
+}
+
+function nativeLabelFor(root, filePath, fallback) {
+  const inWorkingDirectory = relativeInside(root, filePath);
+  let label;
+  if (inWorkingDirectory !== undefined) {
+    label = inWorkingDirectory.split(path.sep).join('/');
+  } else {
+    const inHome = relativeInside(homedir(), filePath);
+    label = inHome !== undefined
+      ? `~/${inHome.split(path.sep).join('/')}`
+      : path.normalize(filePath);
+  }
+  if (label.length > MAX_NATIVE_LABEL_LENGTH || /[\r\n]/.test(label)) return fallback;
+  return label;
 }
 
 function sseFrame(event, data) {
@@ -201,7 +231,7 @@ export function createBridge(options = {}) {
         || !validIdentifier(candidate.mention, 4096)
         || !candidate.mention.startsWith('@')
         || /[\r\n]/.test(candidate.mention)
-        || !validIdentifier(candidate.label, 512)
+        || !validIdentifier(candidate.label, MAX_NATIVE_LABEL_LENGTH)
         || /[\r\n]/.test(candidate.label)
         || typeof candidate.lineText !== 'string'
         || candidate.lineText.length > 200
@@ -234,7 +264,14 @@ export function createBridge(options = {}) {
             requestId: payload.requestId,
             filePath: payload.filePath,
             text: payload.text,
-            ...(nativeReference ? { nativeReference } : {})
+            ...(nativeReference
+              ? {
+                  nativeReference: {
+                    ...nativeReference,
+                    label: nativeLabelFor(candidate.root, payload.filePath, nativeReference.label)
+                  }
+                }
+              : {})
           },
           Math.min(ackTimeoutMs, remaining)
         );

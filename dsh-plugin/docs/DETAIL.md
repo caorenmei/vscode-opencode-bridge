@@ -8,7 +8,7 @@ Agent Bridge connects a VS Code editor to DSH's main conversation composer.
 2. In VS Code, select the `DSH` radio option in the Agent Bridge panel.
 3. In any VS Code workspace editor, press `Ctrl+Alt+K`.
 
-The active DSH composer receives a native file chip with a short filename label. Its copied and sent form keeps the full Windows mention, followed by the selected line or line range. Existing draft text and reference chips are kept, and the message is not submitted.
+The active DSH composer receives a native file chip whose label is relative to the receiving session's working directory when the file is inside it, starts with `~/` when the file is elsewhere under the user's home directory, and is the full absolute path otherwise. Its copied and sent form keeps the full Windows mention, followed by the selected line or line range. Existing draft text and reference chips are kept, and the message is not submitted.
 
 The green dot beside `DSH` means a main conversation composer is ready to receive references. A grey dot means it is not ready. The reference does not need to belong to the DSH conversation's workspace. When several DSH windows are open, the most recently focused input is used. The bridge does not queue references: if DSH is closed or busy when you press the shortcut, the reference falls back to the clipboard and is not delivered later.
 

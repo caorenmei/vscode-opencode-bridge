@@ -172,7 +172,10 @@ test('status turns connected only for an acknowledged subscriber and delivery re
   assert.deepEqual(outsideWorkspace, { status: 'delivered' });
   await waitFor(() => received.length === 2);
   assert.equal(received[1].text, '@C:\\other\\project\\app.ts (line 3)');
-  assert.deepEqual(received[1].nativeReference, nativeReference);
+  assert.deepEqual(received[1].nativeReference, {
+    ...nativeReference,
+    label: path.normalize('C:/other/project/app.ts')
+  });
 
   mode = 'busy';
   const busy = await sendDshReference([descriptor], 'req-busy', 'D:/repo/a.ts', '@a');
