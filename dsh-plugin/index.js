@@ -72,6 +72,12 @@ export function apply(ctx) {
         auth: 'required',
         handler: (req, res) => activeBridge.handleAckRequest(req, res)
       }));
+      disposers.push(ctx.webServer.register({
+        kind: 'exact',
+        path: ROUTES.presence,
+        auth: 'required',
+        handler: (req, res) => activeBridge.handlePresenceRequest(req, res)
+      }));
 
       const origin = ctx.webServer.getOrigin();
       descriptorFile = descriptorPath(process.pid);

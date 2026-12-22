@@ -9,9 +9,9 @@ npm install
 npm run install-extension
 ```
 
-- VS Code 扩展：安装脚本会构建并复制到 `~/.vscode/extensions/local.cao-agent-bridge-0.0.1`
-- DSH：在 Plugins 中添加本仓库的 `dsh-plugin` 目录
-- Opencode：按根 README 挂载 `tui-plugin/` 并配置 MCP
+- VS Code 扩展：安装脚本会构建并复制到 `~/.vscode/extensions/local.my-vscode-agent-bridge-0.0.1`
+- DSH：在 Plugins 中安装 `github:caorenmei/vscode-opencode-bridge#main&path:/dsh-plugin`
+- Opencode：执行 `opencode plugin add "github:caorenmei/vscode-opencode-bridge#main::path:tui-plugin"`，并按根 README 配置 MCP
 - 更多详情请见 [README.md](README.md)
 
 ## 功能概览

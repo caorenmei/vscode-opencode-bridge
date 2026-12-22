@@ -10,11 +10,11 @@
 
 | 当前选区 | Opencode | DSH |
 | --- | --- | --- |
-| 无选中 | `@相对路径` | `@绝对路径` |
-| 单行选中 | `@相对路径#L12` | `@绝对路径 (line 12)` |
-| 多行选中 | `@相对路径#L12-30` | `@绝对路径 (lines 12-30)` |
+| 无选中 | `@相对路径` | `@D:\...\文件名` |
+| 单行选中 | `@相对路径#L12` | `@D:\...\文件名` + `(line 12)` |
+| 多行选中 | `@相对路径#L12-30` | `@D:\...\文件名` + `(lines 12-30)` |
 
-DSH 原生文件提及不带行号，因此文件用 `@` 提及、行号作为紧随其后的文字。含空格的 DSH 路径使用带引号的提及。插入不会自动发送消息，也不会清空已有草稿或抢走 VS Code 焦点。
+DSH 使用原生结构化文件引用：输入框显示短文件名 chip（例如 `README.md`），复制和发送保留完整 Windows 提及，行号作为 chip 后的普通文字。所选文件可以在任何 VS Code 工作区，不必位于当前 DSH 会话目录。含空格的路径使用带引号的提及。插入不会自动发送消息，也不会清空已有草稿或抢走 VS Code 焦点。
 
 ### 选择目标 Agent
 
@@ -47,14 +47,14 @@ DSH 原生文件提及不带行号，因此文件用 `@` 提及、行号作为�
 
 要求 VS Code ≥ 1.85.0、Node.js 18+，以及按所选目标安装的 Opencode TUI 插件或 DSH 插件。
 
-1. 在仓库根目录执行 `npm run install-extension`。它构建并将运行时文件复制到 `%USERPROFILE%\.vscode\extensions\local.cao-agent-bridge-0.0.1`，同时移除旧的 `local.opencode-bridge-*` 安装副本。若 VS Code 仍列出旧标识，请执行 `code --uninstall-extension local.opencode-bridge`。
-2. 在 DSH 的 **Plugins → Add plugin** 添加本仓库的 `dsh-plugin` 目录，或使用 DSH 的 `plugin_manager` 安装本地 bundle。DSH 的 Web GUI 需通过本机 HTTP 提供（当前 DSH 桌面环境即如此）；通过 `file://` 加载的独立 Electron 窗口不支持此桥接。
-3. 若使用 Opencode，继续按仓库根 README 安装 `tui-plugin/`，并在 `opencode.json` 注册 `mcp-shim.js`。MCP 服务器路径使用新的扩展目录：
+1. 在仓库根目录执行 `npm run install-extension`。它构建并将运行时文件复制到 `%USERPROFILE%\.vscode\extensions\local.my-vscode-agent-bridge-0.0.1`，同时移除旧的 `local.cao-agent-bridge-*` 和 `local.opencode-bridge-*` 安装副本。若 VS Code 仍列出旧标识，请执行 `code --uninstall-extension local.cao-agent-bridge` 和 `code --uninstall-extension local.opencode-bridge`。
+2. 在 DSH 的 **Plugins → Add plugin** 输入 `github:caorenmei/vscode-opencode-bridge#main&path:/dsh-plugin`（可把 `main` 换成 commit SHA 固定版本），或使用 DSH 的 `plugin_manager` 从同一 URL 安装。DSH 的 Web GUI 需通过本机 HTTP 提供（当前 DSH 桌面环境即如此）；通过 `file://` 加载的独立 Electron 窗口不支持此桥接。
+3. 若使用 Opencode，按仓库根 README 执行 `opencode plugin add "github:caorenmei/vscode-opencode-bridge#main::path:tui-plugin"`，并在 `opencode.json` 注册 `mcp-shim.js`。MCP 服务器路径使用新的扩展目录：
 
 ```json
 "command": [
   "node",
-  "C:\\Users\\<you>\\.vscode\\extensions\\local.cao-agent-bridge-0.0.1\\mcp-shim.js"
+  "C:\\Users\\<you>\\.vscode\\extensions\\local.my-vscode-agent-bridge-0.0.1\\mcp-shim.js"
 ]
 ```
 
@@ -69,6 +69,6 @@ npm test
 npm run build
 ```
 
-源码在 `extension/src/`。扩展仍使用历史命令、视图、配置和存储键 `opencodeBridge.*`，避免破坏已有配置；产品名称和新 manifest 名称为 `Agent Bridge` / `cao-agent-bridge`。
+源码在 `extension/src/`。扩展仍使用历史命令、视图、配置和存储键 `opencodeBridge.*`，避免破坏已有配置；产品名称和新 manifest 名称为 `Agent Bridge` / `my-vscode-agent-bridge`，完整扩展标识为 `local.my-vscode-agent-bridge`。
 
 本项目以 MIT 许可证发布，全文见 `LICENSE`。

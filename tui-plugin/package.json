@@ -1,0 +1,25 @@
+{
+  "name": "my-vscode-agent-bridge-opencode",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "OpenCode plugin part of Agent Bridge: exposes a local endpoint for VS Code file references.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/caorenmei/vscode-opencode-bridge.git",
+    "directory": "tui-plugin"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.ts"
+  },
+  "files": [
+    "index.ts",
+    "tui.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.6.3"
+  }
+}

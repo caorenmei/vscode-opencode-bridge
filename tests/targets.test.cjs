@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  buildDshReference,
   formatDshReference,
   formatOpencodeReference,
   matchesDirectory,
@@ -16,21 +17,42 @@ test('opencode references keep the existing relative path and line format', () =
 });
 
 test('DSH references use a native absolute mention plus separate line text', () => {
-  assert.equal(formatDshReference('D:\\repo\\src\\app.ts', 'src/app.ts'), '@D:/repo/src/app.ts');
+  assert.equal(formatDshReference('D:\\repo\\src\\app.ts', 'src/app.ts'), '@D:\\repo\\src\\app.ts');
   assert.equal(
     formatDshReference('D:\\repo\\src\\app.ts', 'src/app.ts', { startLine: 7, endLine: 7 }),
-    '@D:/repo/src/app.ts (line 7)'
+    '@D:\\repo\\src\\app.ts (line 7)'
   );
   assert.equal(
     formatDshReference('D:\\repo\\src\\app.ts', 'src/app.ts', { startLine: 7, endLine: 12 }),
-    '@D:/repo/src/app.ts (lines 7-12)'
+    '@D:\\repo\\src\\app.ts (lines 7-12)'
+  );
+});
+
+test('DSH native reference parts keep a short label and a separate line suffix', () => {
+  assert.deepEqual(
+    buildDshReference('d:/repo/src/app.ts', 'src/app.ts', { startLine: 7, endLine: 12 }),
+    {
+      text: '@D:\\repo\\src\\app.ts (lines 7-12)',
+      mention: '@D:\\repo\\src\\app.ts',
+      label: 'app.ts',
+      lineText: '(lines 7-12)'
+    }
+  );
+  assert.deepEqual(
+    buildDshReference('D:\\repo\\README.md', 'README.md'),
+    {
+      text: '@D:\\repo\\README.md',
+      mention: '@D:\\repo\\README.md',
+      label: 'README.md',
+      lineText: ''
+    }
   );
 });
 
 test('DSH references quote whitespace and fall back when the mention grammar cannot carry a path', () => {
   assert.equal(
     formatDshReference('D:\\repo\\my file.ts', 'my file.ts', { startLine: 3, endLine: 4 }),
-    '@"D:/repo/my file.ts" (lines 3-4)'
+    '@"D:\\repo\\my file.ts" (lines 3-4)'
   );
   assert.equal(
     formatDshReference('D:\\repo\\bad"name.ts', 'bad"name.ts', { startLine: 3, endLine: 3 }),
@@ -38,7 +60,7 @@ test('DSH references quote whitespace and fall back when the mention grammar can
   );
   assert.equal(
     formatDshReference('D:\\repo\\tick`name.ts', 'tick`name.ts'),
-    '@D:/repo/tick`name.ts'
+    '@D:\\repo\\tick`name.ts'
   );
 });
 

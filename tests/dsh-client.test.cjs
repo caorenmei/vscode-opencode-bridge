@@ -5,7 +5,6 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  DSH_ROUTES,
   getDshConnectionStatus,
   listDshInstances,
   parseDshDescriptor,
@@ -46,7 +45,7 @@ function subscribe(port, sessionId, root, onInsert) {
     const request = http.get({
       host: '127.0.0.1',
       port,
-      path: `/cao-agent-bridge/events?sessionId=${encodeURIComponent(sessionId)}&root=${encodeURIComponent(root)}`
+      path: `/my-vscode-agent-bridge/events?sessionId=${encodeURIComponent(sessionId)}&root=${encodeURIComponent(root)}`
     }, (response) => {
       let buffer = '';
       response.setEncoding('utf8');
@@ -138,7 +137,7 @@ test('status turns connected only for an acknowledged subscriber and delivery re
   const received = [];
   const subscriber = await subscribe(server.address().port, 'session-1', 'D:/repo', async (message) => {
     received.push(message);
-    await fetch(`${descriptor.origin}/cao-agent-bridge/ack`, {
+    await fetch(`${descriptor.origin}/my-vscode-agent-bridge/ack`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -158,8 +157,22 @@ test('status turns connected only for an acknowledged subscriber and delivery re
   await waitFor(() => received.length === 1);
   assert.equal(received[0].text, '@D:/repo/src/a.ts (line 2)');
 
-  const mismatch = await sendDshReference([descriptor], 'req-mismatch', 'D:/repo2/a.ts', '@a');
-  assert.equal(mismatch.status, 'not-connected');
+  const nativeReference = {
+    mention: '@C:\\other\\project\\app.ts',
+    label: 'app.ts',
+    lineText: 'line 3'
+  };
+  const outsideWorkspace = await sendDshReference(
+    [descriptor],
+    'req-other-workspace',
+    'C:/other/project/app.ts',
+    '@C:\\other\\project\\app.ts (line 3)',
+    nativeReference
+  );
+  assert.deepEqual(outsideWorkspace, { status: 'delivered' });
+  await waitFor(() => received.length === 2);
+  assert.equal(received[1].text, '@C:\\other\\project\\app.ts (line 3)');
+  assert.deepEqual(received[1].nativeReference, nativeReference);
 
   mode = 'busy';
   const busy = await sendDshReference([descriptor], 'req-busy', 'D:/repo/a.ts', '@a');

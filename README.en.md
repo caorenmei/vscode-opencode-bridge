@@ -9,9 +9,9 @@ npm install
 npm run install-extension
 ```
 
-- VS Code extension: the install script builds and copies it to `~/.vscode/extensions/local.cao-agent-bridge-0.0.1`
-- DSH: add this repository's `dsh-plugin` directory through Plugins
-- Opencode: mount `tui-plugin/` and configure MCP as described in the root README
+- VS Code extension: the install script builds and copies it to `~/.vscode/extensions/local.my-vscode-agent-bridge-0.0.1`
+- DSH: install `github:caorenmei/vscode-opencode-bridge#main&path:/dsh-plugin` through Plugins
+- Opencode: run `opencode plugin add "github:caorenmei/vscode-opencode-bridge#main::path:tui-plugin"` and configure MCP as described in the root README
 - For full details, see [README.md](README.md)
 
 ## Highlights

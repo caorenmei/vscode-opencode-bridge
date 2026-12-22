@@ -22,7 +22,7 @@ import {
 import { HistoryStore } from './history';
 import { HistoryViewProvider } from './historyPanel';
 import {
-  formatDshReference,
+  buildDshReference,
   formatOpencodeReference,
   matchesDirectory,
   parseAgentTarget,
@@ -459,8 +459,8 @@ async function insertFileReference(): Promise<void> {
   const file = relativePath(editor.document.uri);
   const range = selectionRange(editor);
   const opencodeReference = formatOpencodeReference(file, range);
-  const dshReference = formatDshReference(editor.document.uri.fsPath, file, range);
-  const outputReference = target === 'dsh' ? dshReference : opencodeReference;
+  const dshReference = buildDshReference(editor.document.uri.fsPath, file, range);
+  const outputReference = target === 'dsh' ? dshReference.text : opencodeReference;
   const text = outputReference + ' ';
   historyStore?.add(opencodeReference, text);
 
@@ -475,7 +475,10 @@ async function insertFileReference(): Promise<void> {
       listDshInstances(),
       crypto.randomUUID(),
       editor.document.uri.fsPath,
-      outputReference
+      outputReference,
+      target === 'dsh' && dshReference.mention && dshReference.label
+        ? { mention: dshReference.mention, label: dshReference.label, lineText: dshReference.lineText }
+        : undefined
     );
     sent = result.status === 'delivered';
     if (sent) destination = 'Sent to DSH';

@@ -1,12 +1,13 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 
-export const ROUTE_PREFIX = '/cao-agent-bridge';
+export const ROUTE_PREFIX = '/my-vscode-agent-bridge';
 export const ROUTES = {
   health: `${ROUTE_PREFIX}/health`,
   notify: `${ROUTE_PREFIX}/notify`,
   events: `${ROUTE_PREFIX}/events`,
-  ack: `${ROUTE_PREFIX}/ack`
+  ack: `${ROUTE_PREFIX}/ack`,
+  presence: `${ROUTE_PREFIX}/presence`
 };
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -18,21 +19,6 @@ const DEFAULT_HEARTBEAT_MS = 15000;
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function normalizePath(value) {
-  if (typeof value !== 'string' || value.length === 0) return '';
-  let normalized = value.replace(/\\/g, '/').toLowerCase();
-  while (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
-  return normalized;
-}
-
-/** True when filePath is root itself or a descendant on a path-segment boundary. */
-export function pathWithinRoot(filePath, root) {
-  const file = normalizePath(filePath);
-  const dir = normalizePath(root);
-  if (!file || !dir) return false;
-  return file === dir || file.startsWith(`${dir}/`);
 }
 
 function writeJson(res, status, body) {
@@ -156,10 +142,12 @@ export function createBridge(options = {}) {
     }
   }
 
-  function eligibleSubscribers(filePath) {
+  function deliveryCandidates() {
     return [...subscribers.values()]
-      .filter((subscriber) => !subscriber.closed && pathWithinRoot(filePath, subscriber.root))
-      .sort((left, right) => right.lastActivityAt - left.lastActivityAt || right.sequence - left.sequence);
+      .filter((subscriber) => !subscriber.closed)
+      .sort((left, right) => right.lastFocusedAt - left.lastFocusedAt
+        || right.lastActivityAt - left.lastActivityAt
+        || right.sequence - left.sequence);
   }
 
   function deliverTo(subscriber, payload, timeoutMs) {
@@ -206,10 +194,30 @@ export function createBridge(options = {}) {
       || payload.text.length > MAX_TEXT_LENGTH) {
       return { ok: false, reason: 'invalid' };
     }
+    let nativeReference;
+    if (payload.nativeReference !== undefined) {
+      const candidate = payload.nativeReference;
+      if (!isRecord(candidate)
+        || !validIdentifier(candidate.mention, 4096)
+        || !candidate.mention.startsWith('@')
+        || /[\r\n]/.test(candidate.mention)
+        || !validIdentifier(candidate.label, 512)
+        || /[\r\n]/.test(candidate.label)
+        || typeof candidate.lineText !== 'string'
+        || candidate.lineText.length > 200
+        || /[\r\n]/.test(candidate.lineText)) {
+        return { ok: false, reason: 'invalid' };
+      }
+      nativeReference = {
+        mention: candidate.mention,
+        label: candidate.label,
+        lineText: candidate.lineText
+      };
+    }
     if (inFlightRequests.has(payload.requestId)) {
       return { ok: false, reason: 'busy' };
     }
-    const candidates = eligibleSubscribers(payload.filePath);
+    const candidates = deliveryCandidates();
     if (candidates.length === 0) return { ok: false, reason: 'no-subscriber' };
 
     const startedAt = Date.now();
@@ -222,7 +230,12 @@ export function createBridge(options = {}) {
         if (remaining <= 0) return { ok: false, reason: 'timeout' };
         const outcome = await deliverTo(
           candidate,
-          { requestId: payload.requestId, filePath: payload.filePath, text: payload.text },
+          {
+            requestId: payload.requestId,
+            filePath: payload.filePath,
+            text: payload.text,
+            ...(nativeReference ? { nativeReference } : {})
+          },
           Math.min(ackTimeoutMs, remaining)
         );
         if (outcome.ok) return { ok: true };
@@ -261,6 +274,7 @@ export function createBridge(options = {}) {
       res,
       connectedAt: Date.now(),
       lastActivityAt: Date.now(),
+      lastFocusedAt: 0,
       sequence: ++sequence,
       closed: false,
       heartbeat: undefined
@@ -300,8 +314,26 @@ export function createBridge(options = {}) {
       settle(entry, { ok: true });
     } else {
       const reason = validIdentifier(payload.reason, MAX_ID_LENGTH) ? payload.reason : 'refused';
-      settle(entry, { ok: false, reason });
+      settle(entry, {
+        ok: false,
+        reason,
+        ...(reason.startsWith('partial-') ? { ambiguous: true } : {})
+      });
     }
+    return { status: 200, body: { ok: true } };
+  }
+
+  function acceptPresence(payload) {
+    if (!isRecord(payload) || !validIdentifier(payload.subscriberId, MAX_ID_LENGTH)) {
+      return { status: 400, body: { ok: false, reason: 'invalid-presence' } };
+    }
+    const subscriber = subscribers.get(payload.subscriberId);
+    if (!subscriber || subscriber.closed) {
+      return { status: 404, body: { ok: false, reason: 'unknown-subscriber' } };
+    }
+    const now = Date.now();
+    subscriber.lastFocusedAt = now;
+    subscriber.lastActivityAt = now;
     return { status: 200, body: { ok: true } };
   }
 
@@ -387,6 +419,23 @@ export function createBridge(options = {}) {
     writeJson(res, result.status, result.body);
   }
 
+  async function handlePresenceRequest(req, res) {
+    if (req.method !== 'POST') {
+      res.setHeader?.('allow', 'POST');
+      writeJson(res, 405, { ok: false, reason: 'method-not-allowed' });
+      return;
+    }
+    let payload;
+    try {
+      payload = await readJsonBody(req);
+    } catch (error) {
+      writeJson(res, error?.status ?? 400, { ok: false, reason: 'invalid-body' });
+      return;
+    }
+    const result = acceptPresence(payload);
+    writeJson(res, result.status, result.body);
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -404,6 +453,7 @@ export function createBridge(options = {}) {
     handleHealthRequest,
     handleNotifyRequest,
     handleEventsRequest,
-    handleAckRequest
+    handleAckRequest,
+    handlePresenceRequest
   };
 }

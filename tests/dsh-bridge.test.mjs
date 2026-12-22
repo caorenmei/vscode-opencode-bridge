@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createBridge, pathWithinRoot, ROUTES } from '../dsh-plugin/bridge.js';
+import { createBridge, ROUTES } from '../dsh-plugin/bridge.js';
 
 const TOKEN = '0123456789abcdef0123456789abcdef';
 
@@ -13,6 +13,7 @@ function startServer(bridge) {
       else if (pathname === ROUTES.notify) await bridge.handleNotifyRequest(req, res);
       else if (pathname === ROUTES.events) bridge.handleEventsRequest(req, res);
       else if (pathname === ROUTES.ack) await bridge.handleAckRequest(req, res);
+      else if (pathname === ROUTES.presence) await bridge.handlePresenceRequest(req, res);
       else {
         res.writeHead(404);
         res.end();
@@ -24,6 +25,8 @@ function startServer(bridge) {
 
 function connectSubscriber(port, sessionId, root, onInsert) {
   return new Promise((resolve, reject) => {
+    let resolveHello;
+    const hello = new Promise((ready) => { resolveHello = ready; });
     const request = http.get({
       host: '127.0.0.1',
       port,
@@ -47,10 +50,13 @@ function connectSubscriber(port, sessionId, root, onInsert) {
           if (event === 'insert' && data.length > 0) {
             void Promise.resolve(onInsert(JSON.parse(data.join('\n')))).catch(() => {});
           }
+          if (event === 'hello' && data.length > 0) {
+            resolveHello(JSON.parse(data.join('\n')));
+          }
           boundary = buffer.indexOf('\n\n');
         }
       });
-      resolve({ request, response });
+      resolve({ request, response, hello });
     });
     request.on('error', reject);
   });
@@ -97,12 +103,15 @@ function ack(port, message, ok, reason) {
   });
 }
 
-test('bridge paths require a segment boundary', () => {
-  assert.equal(pathWithinRoot('D:\\Repo\\src\\a.ts', 'd:/repo'), true);
-  assert.equal(pathWithinRoot('D:\\Repo2\\a.ts', 'D:\\Repo'), false);
-});
+function reportPresence(port, subscriberId) {
+  return jsonRequest(port, ROUTES.presence, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ subscriberId })
+  });
+}
 
-test('health and notify reject a missing bridge token, while SSE delivers and requires acknowledgement', async (t) => {
+test('health and notify reject a missing bridge token, while a reference from another workspace is delivered', async (t) => {
   const bridge = createBridge({ token: TOKEN, ackTimeoutMs: 100, totalTimeoutMs: 200, heartbeatMs: 1000 });
   const server = await startServer(bridge);
   t.after(() => {
@@ -126,26 +135,72 @@ test('health and notify reject a missing bridge token, while SSE delivers and re
   const health = await jsonRequest(port, ROUTES.health, { headers: auth });
   assert.deepEqual(health.body, { ok: true, clients: 1, sessions: 1 });
 
-  const unmatched = await jsonRequest(port, ROUTES.notify, {
+  const outsideWorkspace = await jsonRequest(port, ROUTES.notify, {
     method: 'POST',
     headers: { ...auth, 'content-type': 'application/json' },
-    body: JSON.stringify({ requestId: 'r-wrong', filePath: 'D:/repo2/a.ts', text: '@a' })
+    body: JSON.stringify({
+      requestId: 'r-1',
+      filePath: 'C:/other/project/app.ts',
+      text: '@C:\\other\\project\\app.ts (line 2)',
+      nativeReference: {
+        mention: '@C:\\other\\project\\app.ts',
+        label: 'app.ts',
+        lineText: 'line 2'
+      }
+    })
   });
-  assert.equal(unmatched.status, 409);
-  assert.equal(unmatched.body.reason, 'no-subscriber');
-
-  const result = await bridge.notify({ requestId: 'r-1', filePath: 'D:/repo/src/a.ts', text: '@D:/repo/src/a.ts (line 2)' });
-  assert.deepEqual(result, { ok: true });
+  assert.equal(outsideWorkspace.status, 200);
   await waitFor(() => delivered !== undefined);
   assert.equal(delivered.requestId, 'r-1');
-  assert.equal(delivered.text, '@D:/repo/src/a.ts (line 2)');
+  assert.equal(delivered.text, '@C:\\other\\project\\app.ts (line 2)');
+  assert.deepEqual(delivered.nativeReference, {
+    mention: '@C:\\other\\project\\app.ts',
+    label: 'app.ts',
+    lineText: 'line 2'
+  });
   assert.equal(bridge.health().clients, 1);
 
   subscriber.request.destroy();
   await waitFor(() => bridge.health().clients === 0);
+  const unavailable = await bridge.notify({ requestId: 'r-2', filePath: 'C:/other/project/app.ts', text: '@app.ts' });
+  assert.deepEqual(unavailable, { ok: false, reason: 'no-subscriber' });
 });
 
-test('an explicit busy acknowledgement lets the next matching subscriber try, while a timeout does not retry', async (t) => {
+test('the most recently focused subscriber wins across workspaces, and an invalid presence id is rejected', async (t) => {
+  const bridge = createBridge({ token: TOKEN, ackTimeoutMs: 100, totalTimeoutMs: 200, heartbeatMs: 1000 });
+  const server = await startServer(bridge);
+  t.after(() => {
+    bridge.dispose();
+    server.close();
+  });
+  const port = server.address().port;
+  const seen = [];
+  const first = await connectSubscriber(port, 's-first', 'D:/first', async (message) => {
+    seen.push('first');
+    await ack(port, message, true);
+  });
+  const second = await connectSubscriber(port, 's-second', 'D:/second', async (message) => {
+    seen.push('second');
+    await ack(port, message, true);
+  });
+  t.after(() => {
+    first.request.destroy();
+    second.request.destroy();
+  });
+  const firstHello = await first.hello;
+  const secondHello = await second.hello;
+  await waitFor(() => bridge.health().clients === 2);
+
+  assert.equal((await reportPresence(port, 'missing-subscriber')).status, 404);
+  assert.equal((await reportPresence(port, firstHello.subscriberId)).status, 200);
+  const result = await bridge.notify({ requestId: 'r-focus', filePath: 'D:/second/file.ts', text: '@second/file.ts' });
+  assert.deepEqual(result, { ok: true });
+  await waitFor(() => seen.length === 1);
+  assert.deepEqual(seen, ['first']);
+  assert.notEqual(firstHello.subscriberId, secondHello.subscriberId);
+});
+
+test('an explicit busy acknowledgement lets the next subscriber try, while a timeout does not retry', async (t) => {
   const bridge = createBridge({ token: TOKEN, ackTimeoutMs: 40, totalTimeoutMs: 120, heartbeatMs: 1000 });
   const server = await startServer(bridge);
   t.after(() => {

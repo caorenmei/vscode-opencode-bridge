@@ -5,8 +5,8 @@ import type { TargetConnectionStatus } from './targets';
 
 export const DSH_LOCK_DIR = path.join(os.homedir(), '.dsh', 'ide');
 export const DSH_ROUTES = {
-  health: '/cao-agent-bridge/health',
-  notify: '/cao-agent-bridge/notify'
+  health: '/my-vscode-agent-bridge/health',
+  notify: '/my-vscode-agent-bridge/notify'
 } as const;
 
 const DSH_DESCRIPTOR_VERSION = 1;
@@ -26,6 +26,12 @@ export type DshDeliveryStatus = 'delivered' | 'not-connected' | 'busy' | 'timeou
 export interface DshDeliveryResult {
   status: DshDeliveryStatus;
   reason?: string;
+}
+
+export interface DshNativeReference {
+  mention: string;
+  label: string;
+  lineText: string;
 }
 
 interface DshHealthBody {
@@ -187,7 +193,12 @@ export async function getDshConnectionStatus(
 
 async function notifyInstance(
   descriptor: DshDescriptor,
-  payload: { requestId: string; filePath: string; text: string }
+  payload: {
+    requestId: string;
+    filePath: string;
+    text: string;
+    nativeReference?: DshNativeReference;
+  }
 ): Promise<DshDeliveryResult> {
   const response = await requestJson(
     new URL(DSH_ROUTES.notify, descriptor.origin).toString(),
@@ -229,11 +240,17 @@ export async function sendDshReference(
   instances: readonly DshDescriptor[],
   requestId: string,
   filePath: string,
-  text: string
+  text: string,
+  nativeReference?: DshNativeReference
 ): Promise<DshDeliveryResult> {
   let lastResult: DshDeliveryResult = { status: 'not-connected', reason: 'no-instance' };
   for (const instance of instances) {
-    const result = await notifyInstance(instance, { requestId, filePath, text });
+    const result = await notifyInstance(instance, {
+      requestId,
+      filePath,
+      text,
+      ...(nativeReference ? { nativeReference } : {})
+    });
     if (result.status === 'delivered') return result;
     lastResult = result;
     if (result.status === 'not-connected') continue;

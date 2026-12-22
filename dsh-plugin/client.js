@@ -1,9 +1,10 @@
 window.__ModuleLoader__.load({
-  id: 'cao-agent-bridge-dsh',
+  id: 'my-vscode-agent-bridge',
   factory(require) {
     const React = require('react');
-    const EVENT_PATH = '/cao-agent-bridge/events';
-    const ACK_PATH = '/cao-agent-bridge/ack';
+    const EVENT_PATH = '/my-vscode-agent-bridge/events';
+    const ACK_PATH = '/my-vscode-agent-bridge/ack';
+    const PRESENCE_PATH = '/my-vscode-agent-bridge/presence';
     const MAX_PROCESSED = 300;
     const connections = new Map();
     const processedRequests = new Set();
@@ -30,6 +31,26 @@ window.__ModuleLoader__.load({
 
     function endpoint(resourcePath) {
       return new URL(resourcePath, window.location.origin).toString();
+    }
+
+    function pageIsFocused() {
+      return typeof document !== 'undefined'
+        && document.visibilityState === 'visible'
+        && (typeof document.hasFocus !== 'function' || document.hasFocus());
+    }
+
+    async function reportPresence(connection) {
+      if (connection.closed || !connection.subscriberId || !pageIsFocused()) return;
+      try {
+        await fetch(endpoint(PRESENCE_PATH), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ subscriberId: connection.subscriberId })
+        });
+      } catch {
+        // The Host simply keeps the previous focus ordering until the next report.
+      }
     }
 
     async function acknowledge(message, ok, reason) {
@@ -78,11 +99,85 @@ window.__ModuleLoader__.load({
       return { ok: false, reason: lastReason };
     }
 
+    async function insertNativeReference(connection, reference) {
+      const latest = connection.latest;
+      if (!latest || !latest.inputActions || !latest.input) {
+        return { inserted: false, reason: 'no-input' };
+      }
+      if (latest.input.phase !== 'plain') return { inserted: false, reason: 'busy' };
+      if (!sameRoot(latest.root, connection.root)) return { inserted: false, reason: 'stale-session' };
+
+      const ctx = connection.context;
+      const sessions = ctx && (ctx.sessions || (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined));
+      const conversation = ctx && (ctx.conversation || (typeof ctx.get === 'function' ? ctx.get('conversation') : undefined));
+      let sessionInput;
+      try {
+        const binding = sessions && sessions.binding(connection.sessionId);
+        if (!binding) return { inserted: false, reason: 'no-native-input' };
+        sessionInput = conversation && conversation.input && conversation.input.for(binding.ctx);
+      } catch {
+        return { inserted: false, reason: 'no-native-input' };
+      }
+      if (!sessionInput || typeof sessionInput.addReferences !== 'function') {
+        return { inserted: false, reason: 'no-native-input' };
+      }
+      try {
+        if (typeof sessionInput.canInsertReferences === 'function' && !sessionInput.canInsertReferences()) {
+          return { inserted: false, reason: 'busy' };
+        }
+      } catch {
+        return { inserted: false, reason: 'no-native-input' };
+      }
+
+      let accepted = false;
+      try {
+        accepted = sessionInput.addReferences([{
+          source: 'reference',
+          ref: reference.mention,
+          label: reference.label,
+          appearance: 'file',
+          clipboardText: reference.mention
+        }]);
+      } catch {
+        return { inserted: false, reason: 'native-error' };
+      }
+      if (!accepted) return { inserted: false, reason: 'draft-changed' };
+      if (!reference.lineText) return { inserted: true, ok: true };
+
+      // addReferences leaves the caret immediately after the inserted chip and
+      // its automatic space. captureInsertion returns that live selection in
+      // the detect-coordinate span insertText expects (a chip counts as one
+      // character there, not as its full clipboard text).
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const actions = connection.latest && connection.latest.inputActions;
+        if (actions) {
+          const span = actions.captureInsertion();
+          if (span && actions.insertText(reference.lineText + ' ', span)) {
+            return { inserted: true, ok: true };
+          }
+        }
+        await Promise.resolve();
+      }
+      return { inserted: true, ok: false, reason: 'partial-line-text' };
+    }
+
     async function handleInsert(connection, message) {
       if (connection.closed) return;
       if (processedRequests.has(message.requestId)) {
         await acknowledge(message, true);
         return;
+      }
+      if (message.nativeReference) {
+        const nativeOutcome = await insertNativeReference(connection, message.nativeReference);
+        if (nativeOutcome.ok) {
+          rememberRequest(message.requestId);
+          await acknowledge(message, true);
+          return;
+        }
+        if (nativeOutcome.inserted) {
+          await acknowledge(message, false, nativeOutcome.reason);
+          return;
+        }
       }
       const outcome = await appendReference(connection, message.text);
       if (!outcome.ok) {
@@ -98,6 +193,11 @@ window.__ModuleLoader__.load({
       connection.closed = true;
       clearTimeout(connection.retryTimer);
       connection.retryTimer = undefined;
+      if (connection.presenceHandlers) {
+        window.removeEventListener('focus', connection.presenceHandlers);
+        document.removeEventListener('visibilitychange', connection.presenceHandlers);
+        connection.presenceHandlers = null;
+      }
       if (connection.source) connection.source.close();
       connection.source = null;
       if (connections.get(connection.sessionId) === connection) {
@@ -110,12 +210,28 @@ window.__ModuleLoader__.load({
       const url = new URL(endpoint(EVENT_PATH));
       url.searchParams.set('sessionId', connection.sessionId);
       url.searchParams.set('root', connection.root);
+      if (!connection.presenceHandlers) {
+        connection.presenceHandlers = () => { void reportPresence(connection); };
+        window.addEventListener('focus', connection.presenceHandlers);
+        document.addEventListener('visibilitychange', connection.presenceHandlers);
+      }
       const connect = () => {
         if (connection.closed) return;
         const source = new EventSource(url.toString());
         connection.source = source;
         source.addEventListener('open', () => {
           connection.retryDelay = 1000;
+        });
+        source.addEventListener('hello', (event) => {
+          try {
+            const hello = JSON.parse(event.data);
+            if (hello && typeof hello.subscriberId === 'string') {
+              connection.subscriberId = hello.subscriberId;
+              void reportPresence(connection);
+            }
+          } catch {
+            // Ignore a malformed greeting; the Host will still describe known subscriptions.
+          }
         });
         source.addEventListener('insert', (event) => {
           let message;
@@ -151,10 +267,11 @@ window.__ModuleLoader__.load({
       connect();
     }
 
-    function acquireConnection(sessionId, root) {
+    function acquireConnection(sessionId, root, context) {
       let connection = connections.get(sessionId);
       if (connection && sameRoot(connection.root, root)) {
         connection.refs += 1;
+        connection.context = context;
         return connection;
       }
       if (connection) closeConnection(connection);
@@ -166,6 +283,9 @@ window.__ModuleLoader__.load({
         source: null,
         retryTimer: undefined,
         retryDelay: 1000,
+        subscriberId: '',
+        context,
+        presenceHandlers: null,
         latest: null,
         queue: Promise.resolve()
       };
@@ -184,48 +304,51 @@ window.__ModuleLoader__.load({
       for (const connection of [...connections.values()]) closeConnection(connection);
     }
 
-    function AgentBridgeSubscriber(props) {
-      const sessionId = props.sessionId;
-      const useInput = props.useInput;
-      const useSessions = props.useSessions;
-      const inputActions = props.inputActions;
-      const root = useSessions((state) => {
-        const summary = state.byId[sessionId];
-        return summary && typeof summary.cwd === 'string' ? summary.cwd : '';
-      });
-      const input = useInput((state) => state);
-      const connectionRef = React.useRef(null);
-      const latest = { input, inputActions, sessionId, root };
-      if (connectionRef.current) connectionRef.current.latest = latest;
+    function createSubscriber(context) {
+      return function AgentBridgeSubscriber(props) {
+        const sessionId = props.sessionId;
+        const useInput = props.useInput;
+        const useSessions = props.useSessions;
+        const inputActions = props.inputActions;
+        const root = useSessions((state) => {
+          const summary = state.byId[sessionId];
+          return summary && typeof summary.cwd === 'string' ? summary.cwd : '';
+        });
+        const input = useInput((state) => state);
+        const connectionRef = React.useRef(null);
+        const latest = { input, inputActions, sessionId, root };
+        if (connectionRef.current) connectionRef.current.latest = latest;
 
-      React.useEffect(() => {
-        if (!root) return undefined;
-        const connection = acquireConnection(sessionId, root);
-        connectionRef.current = connection;
-        connection.latest = latest;
-        return () => {
-          if (connectionRef.current === connection) connectionRef.current = null;
-          releaseConnection(connection);
-        };
-      }, [sessionId, root]);
+        React.useEffect(() => {
+          if (!root) return undefined;
+          const connection = acquireConnection(sessionId, root, context);
+          connectionRef.current = connection;
+          connection.latest = latest;
+          return () => {
+            if (connectionRef.current === connection) connectionRef.current = null;
+            releaseConnection(connection);
+          };
+        }, [sessionId, root]);
 
-      return null;
+        return null;
+      };
     }
 
     function apply(ctx) {
+      const Subscriber = createSubscriber(ctx);
       ctx.slots.inject('conversation.session.header.actions', () =>
         ctx.slots.register({
           name: 'conversation.session.header.actions',
-          id: 'cao-agent-bridge.subscriber.header',
+          id: 'my-vscode-agent-bridge.subscriber.header',
           order: 1000
-        }, AgentBridgeSubscriber)
+        }, Subscriber)
       );
       ctx.slots.inject('conversation.hero.options', () =>
         ctx.slots.register({
           name: 'conversation.hero.options',
-          id: 'cao-agent-bridge.subscriber.hero',
+          id: 'my-vscode-agent-bridge.subscriber.hero',
           order: 1000
-        }, AgentBridgeSubscriber)
+        }, Subscriber)
       );
       if (typeof ctx.effect === 'function') {
         ctx.effect(() => () => closeAllConnections());
@@ -233,7 +356,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sessions', 'conversation'],
       apply
     };
   }

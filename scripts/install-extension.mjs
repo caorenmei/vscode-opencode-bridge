@@ -61,11 +61,11 @@ for (const name of requiredFiles) {
 }
 
 removeExisting(targetDir);
-// The product was previously installed as local.opencode-bridge. Remove those
-// installed copies so the old and new extensions do not both claim Ctrl+Alt+K.
+// The product was previously installed under these IDs. Remove those copies
+// so old and new extensions do not all claim Ctrl+Alt+K.
 fs.mkdirSync(extensionsDir, { recursive: true });
 for (const entry of fs.readdirSync(extensionsDir)) {
-  if (entry.startsWith('local.opencode-bridge-')) {
+  if (entry.startsWith('local.opencode-bridge-') || entry.startsWith('local.cao-agent-bridge-')) {
     removeExisting(path.join(extensionsDir, entry));
   }
 }

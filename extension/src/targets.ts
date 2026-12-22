@@ -17,6 +17,17 @@ export interface ConnectionStatus {
   dsh: TargetConnectionStatus;
 }
 
+export interface DshReferenceParts {
+  /** Complete serialized reference (mention plus line information). */
+  text: string;
+  /** Native file mention when DSH's grammar can represent the path. */
+  mention?: string;
+  /** Short display label for a native DSH file chip. */
+  label?: string;
+  /** Plain text appended after the chip, without its leading separator. */
+  lineText: string;
+}
+
 export const EMPTY_CONNECTION_STATUS: ConnectionStatus = {
   opencode: { connected: false, count: 0 },
   dsh: { connected: false, count: 0 }
@@ -65,30 +76,57 @@ export function formatOpencodeReference(relativePath: string, range?: ReferenceR
   return `@${toPosix(relativePath)}${rangeSuffix(range)}`;
 }
 
-function dshLineSuffix(range: ReferenceRange | undefined): string {
+function dshLineText(range: ReferenceRange | undefined): string {
   if (!range) return '';
-  if (range.startLine === range.endLine) return ` (line ${range.startLine})`;
-  return ` (lines ${range.startLine}-${range.endLine})`;
+  if (range.startLine === range.endLine) return `(line ${range.startLine})`;
+  return `(lines ${range.startLine}-${range.endLine})`;
 }
 
-function dshMention(absolutePath: string, relativePath: string): string {
-  const absolute = toPosix(absolutePath);
-  const unsafe = /[\u0000-\u001f\u007f"]/.test(absolute);
-  if (unsafe) {
-    return '`' + toPosix(relativePath).replace(/`/g, '\\`') + '`';
+function dshNativePath(absolutePath: string): string {
+  if (/^[a-zA-Z]:[\\/]/.test(absolutePath)) {
+    const normalized = absolutePath.replace(/\//g, '\\');
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
   }
-  if (/\s/.test(absolute)) return `@"${absolute}"`;
-  return `@${absolute}`;
+  return absolutePath;
+}
+
+function fileNameOf(value: string): string {
+  const trimmed = value.replace(/[\\/]+$/, '');
+  return trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1);
 }
 
 /**
- * DSH's native @file mention has no line component. Use the native mention for
- * the file and append the selected lines as ordinary text beside it.
+ * DSH's native file reference has no line component. Its chip gets a short
+ * basename label, while the reference keeps the full Windows mention and the
+ * selected line text is appended separately after the chip.
  */
+export function buildDshReference(
+  absolutePath: string,
+  relativePath: string,
+  range?: ReferenceRange
+): DshReferenceParts {
+  const lineText = dshLineText(range);
+  const suffix = lineText ? ` ${lineText}` : '';
+  const nativePath = dshNativePath(absolutePath);
+  if (/[\u0000-\u001f\u007f-\u009f"]/.test(nativePath)) {
+    return {
+      text: '`' + toPosix(relativePath).replace(/`/g, '\\`') + '`' + suffix,
+      lineText
+    };
+  }
+  const mention = /\s/.test(nativePath) ? `@"${nativePath}"` : `@${nativePath}`;
+  return {
+    text: mention + suffix,
+    mention,
+    label: fileNameOf(nativePath),
+    lineText
+  };
+}
+
 export function formatDshReference(
   absolutePath: string,
   relativePath: string,
   range?: ReferenceRange
 ): string {
-  return `${dshMention(absolutePath, relativePath)}${dshLineSuffix(range)}`;
+  return buildDshReference(absolutePath, relativePath, range).text;
 }

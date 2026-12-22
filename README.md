@@ -7,7 +7,7 @@
 - **Opencode**：通过本仓库的 TUI 插件注入 opencode composer。
 - **DSH**：通过本仓库的 DSH bundle 注入当前主对话输入框。
 
-扩展 manifest 名称是 `cao-agent-bridge`，显示名和面板名是 **Agent Bridge**。命令、配置和存储键保留 `opencodeBridge.*` 历史命名，避免已有配置和历史记录失效。
+扩展 manifest 名称是 `my-vscode-agent-bridge`（publisher 为 `local`，完整标识 `local.my-vscode-agent-bridge`），显示名和面板名是 **Agent Bridge**。命令、配置和存储键保留 `opencodeBridge.*` 历史命名，避免已有配置和历史记录失效。
 
 ## 主要能力
 
@@ -22,13 +22,13 @@
 
 | 选区 | Opencode | DSH |
 | --- | --- | --- |
-| 无选中 | `@src/a.ts` | `@D:/repo/src/a.ts` |
-| 单行 | `@src/a.ts#L12` | `@D:/repo/src/a.ts (line 12)` |
-| 多行 | `@src/a.ts#L12-30` | `@D:/repo/src/a.ts (lines 12-30)` |
+| 无选中 | `@src/a.ts` | `@D:\repo\src\a.ts` |
+| 单行 | `@src/a.ts#L12` | `@D:\repo\src\a.ts (line 12)` |
+| 多行 | `@src/a.ts#L12-30` | `@D:\repo\src\a.ts (lines 12-30)` |
 
-DSH 的原生 `@file` 提及不携带行号，因此文件使用原生绝对路径提及，行号作为旁边的普通文字。含空格路径使用 `@"D:/repo/my file.ts" (line 12)`；无法安全表达为提及的路径退回带行号的普通文本。opencode 格式保持不变。
+DSH 使用原生结构化文件引用，输入框显示短文件名 chip（如 `README.md`），chip 的底层引用保留完整 `@D:\repo\README.md`，复制与发送也使用完整路径。DSH 原生 chip 的悬停提示只显示 chip 标签本身，完整路径在复制和发送内容中。DSH 的原生引用没有行号字段，因此行号作为 chip 后的普通文字，例如显示 `README.md` chip，后接 `(lines 12-30)`。含空格路径使用 `@"D:\repo\my file.ts" (line 12)`；无法安全表达为提及的路径退回带行号的普通文本。opencode 格式保持不变。
 
-插入时客户端会在 DSH 草稿末尾使用当前 `draftRev` 构造零宽插入 span，保留已有文本与引用 chip，不调用 `submit()`，也不改变焦点。
+DSH 端不再要求所选文件位于当前 DSH 会话的工作目录内；任何 VS Code 工作区里的文件都可以发到当前主输入框。插入使用 DSH 自己的引用插入 API，保留已有文本与引用 chip，不调用 `submit()`，也不改变焦点。
 
 ## 目录结构
 
@@ -42,12 +42,14 @@ vscode-opencode-bridge/
 │       ├── history.ts         # 会话级历史
 │       ├── historyPanel.ts    # 底部面板 Webview
 │       └── mcp-shim.ts        # opencode 的 stdio MCP 服务器
-├── dsh-plugin/                # 可直接安装的 DSH bundle，无构建步骤
+├── dsh-plugin/                # 标准 DSH bundle（npm 包名 my-vscode-agent-bridge），无构建步骤
 │   ├── index.js               # Host：路由、发现文件、生命周期
 │   ├── client.js              # Client：主对话订阅与草稿追加
 │   ├── bridge.js              # 令牌鉴权、SSE 投递与确认
 │   └── cordis.patch.yml
-├── tui-plugin/                # opencode TUI 插件
+├── tui-plugin/                # 标准 OpenCode 插件包（包名 my-vscode-agent-bridge-opencode）
+│   ├── index.ts               #   最小无操作 server part，供标准安装器加载
+│   └── tui.ts                 #   TUI part，实际监听本地注入端点
 ├── scripts/install-extension.mjs
 └── tests/                     # Node 内置测试运行器
 ```
@@ -63,17 +65,26 @@ npm install
 npm run install-extension
 ```
 
-脚本构建并复制运行时文件到 `%USERPROFILE%\.vscode\extensions\local.cao-agent-bridge-0.0.1`，并移除旧的 `local.opencode-bridge-*` 副本。第一次从旧名称升级时，如果 `code --list-extensions` 仍显示旧标识，执行：
+脚本构建并复制运行时文件到 `%USERPROFILE%\.vscode\extensions\local.my-vscode-agent-bridge-0.0.1`，并移除旧的 `local.cao-agent-bridge-*`、`local.opencode-bridge-*` 副本。第一次从旧名称升级时，如果 `code --list-extensions` 仍显示旧标识，执行：
 
 ```bash
 code --uninstall-extension local.opencode-bridge
+code --uninstall-extension local.cao-agent-bridge
 ```
 
-随后执行 `Developer: Reload Window`。扩展的 manifest `name` 是 `cao-agent-bridge`，publisher 仍是 `local`，所以 VS Code 完整标识为 `local.cao-agent-bridge`。
+随后执行 `Developer: Reload Window`。扩展的 manifest `name` 是 `my-vscode-agent-bridge`，publisher 仍是 `local`，所以 VS Code 完整标识为 `local.my-vscode-agent-bridge`。目标选择、历史和各 `opencodeBridge.*` 配置保持原键名。
 
 ### 2. DSH 插件
 
-在 DSH 的 **Plugins → Add plugin** 添加本仓库的 `dsh-plugin` 目录，或调用 DSH 的 `plugin_manager` 安装本地 bundle。该目录是 junction 安装时也会直接读取本仓库改动。
+在 DSH 的 **Plugins → Add plugin** 输入 GitHub 子目录地址：
+
+```text
+github:caorenmei/vscode-opencode-bridge#main&path:/dsh-plugin
+```
+
+DSH 用 pnpm 拉取这个 Git spec，并把 `dsh-plugin/` 作为包名 `my-vscode-agent-bridge` 安装，不需要先克隆仓库或建立 junction。要固定到某个提交，把 `main` 换成 commit SHA。需要本地开发时也可以继续用 Add plugin 的本地目录方式添加绝对路径。
+
+如果以前装过本地链接包 `cao-agent-bridge-dsh`，请先停用/移除旧 bundle，再安装并启用新包；否则两个 bundle 会争用同一路由。
 
 要求：
 
@@ -85,15 +96,15 @@ DSH 的独立 `file://` Electron 加载方式不在本次桥接范围内。
 
 ### 3. Opencode TUI 与 MCP（可选）
 
-TUI 插件继续挂载到 `%USERPROFILE%\.config\opencode\plugins\tui-append-http`，并在 `cli.json` 的 `plugins` 数组登记：
+安装标准 OpenCode 插件包（`tui-plugin/`）：
 
-```cmd
-mklink /J "%USERPROFILE%\.config\opencode\plugins\tui-append-http" "%CD%\tui-plugin"
+```bash
+opencode plugin add "github:caorenmei/vscode-opencode-bridge#main::path:tui-plugin"
 ```
 
-```json
-"plugins": ["oh-my-opencode-slim", "./plugins/tui-append-http"]
-```
+包名是 `my-vscode-agent-bridge-opencode`，同时导出 `./`（无操作的 server part，使标准安装器可以登记它）和 `./tui`（实际本地注入端点）；依赖为当前 OpenCode 的 `@opencode/plugin`。安装后重启 OpenCode TUI。旧的 cli.json 路径条目 `./plugins/tui-append-http` 与 `%USERPROFILE%\.config\opencode\plugins\tui-append-http` junction 应移除，避免启动重复的 HTTP 监听器。
+
+> OpenCode 有标准的插件包/安装方式，但目前没有公开的“向 composer 追加文本”API。`tui.ts` 仍通过编辑器 renderer 的兼容路径写入输入框；这是尽力而为的行为，不是官方插入 API。
 
 在 `opencode.json` 注册 MCP 时，使用新的扩展目录：
 
@@ -105,7 +116,7 @@ mklink /J "%USERPROFILE%\.config\opencode\plugins\tui-append-http" "%CD%\tui-plu
         "type": "local",
         "command": [
           "node",
-          "C:\\Users\\<you>\\.vscode\\extensions\\local.cao-agent-bridge-0.0.1\\mcp-shim.js"
+          "C:\\Users\\<you>\\.vscode\\extensions\\local.my-vscode-agent-bridge-0.0.1\\mcp-shim.js"
         ],
         "enabled": true
       }
@@ -151,26 +162,28 @@ VS Code 用 PID 探活、限制 loopback origin、忽略无效或残留文件；
 
 ### 路由
 
-路由注册在 DSH 已有的 `webServer` 上，命名空间为 `/cao-agent-bridge`：
+路由注册在 DSH 已有的 `webServer` 上，命名空间为 `/my-vscode-agent-bridge`：
 
 | 路径 | 调用方 | 鉴权 | 作用 |
 | --- | --- | --- | --- |
 | `GET /health` | VS Code | bridge token | 返回 `{ ok, clients, sessions }` |
-| `POST /notify` | VS Code | bridge token | `{ requestId, filePath, text }`，等待接收方确认 |
+| `POST /notify` | VS Code | bridge token | `{ requestId, filePath, text, nativeReference? }`，等待接收方确认 |
 | `GET /events?sessionId=&root=` | DSH Client | DSH 登录态 | SSE：`hello`、`insert`，带心跳 |
 | `POST /ack` | DSH Client | DSH 登录态 | `{ deliveryId, requestId, ok, reason? }` |
+| `POST /presence` | DSH Client | DSH 登录态 | `{ subscriberId }`，记录最近聚焦的主输入框用于多窗口选择 |
 
-Host 只把投递发给工作目录严格覆盖 `filePath` 的已连接主对话订阅者，按路径段边界比较并取最近活动的订阅；没有匹配时立即返回 `no-subscriber`，不排队、不广播给不相关会话。接收方在调用 `insertText` 成功后才确认；忙碌或无法插入会 nack。超时不重发给另一个订阅者，避免重复。
+Host 不按工作目录过滤 DSH 投递。所有已连接的主对话都可以接收引用，多个输入框并存时优先最近获得焦点的输入框，其次取最近活动或最近连接的订阅；没有订阅时立即返回 `no-subscriber`，不排队、不广播到多个窗口。接收方在引用写入成功后才确认；忙碌或无法插入会 nack。超时不重发给另一个订阅者，避免重复。
 
 Client 的不可见订阅组件只挂在当前主对话：已有会话用 `conversation.session.header.actions`，空白新会话用 `conversation.hero.options`；同一 `sessionId` 在页面内只保留一条连接。EventSource 自带重连在 Host 插件重载期间可能因非 event-stream 响应放弃，因此 Client 自己管理重试并重新打开路由。
 
 ### DSH Client 插入
 
-- 订阅登记取自 `useSessions` 的当前会话 `cwd`。
-- 收到 `insert` 后先从 `useInput` 读取最新 `draft` / `draftRev`，再调用标准 `inputActions.insertText`。
-- 插入位置是草稿末尾零宽 span，非空草稿前按需补一个空格，并在引用后补空格；保留已有引用 chip。
-- 若 `draftRev` 已变，等待 React 发布最新草稿后在有限次数内重试；仍失败则 nack。
+- 订阅登记携带当前会话 `cwd`，但它只用于诊断/展示，不作为 DSH 投递准入条件。
+- 带结构化引用的投递通过 `ctx.conversation.input.for(binding.ctx).addReferences` 写入 DSH 原生文件 chip：`source` 为 `reference`，`ref`/`clipboardText` 为完整 Windows 提及，`label` 为短文件名。
+- 原生 chip 写入后，Client 通过 `inputActions.captureInsertion()` 取得位于 chip 后的当前选区，再用 `inputActions.insertText` 插入行号文字。`insertNativeReference` 或新 Host/Client 协议不可用时保留普通文本回退。
+- 仅当引用已完成或不可用时才确认；若 chip 已写入但行号文字写入失败，会返回不可重试的部分失败，Host 不再切换订阅者。
 - 不调用 `setDraft`（会丢失引用 chip），不调用 `submit()`，不开关任何会改变焦点的 UI。
+- 浏览器窗口获得焦点或重新可见时上报 `subscriberId`；SSE 重连会产生新标识并重新上报。
 
 ## Opencode 兼容约定
 
@@ -190,16 +203,16 @@ npm run install-extension
 
 测试覆盖：
 
-- 两种引用格式、严格路径匹配、目标点击/取消与迁移值；
+- 两种引用格式、DSH 原生引用片段（完整提及、短标签、行号文本）、路径匹配、目标点击/取消与迁移值；
 - DSH 描述文件校验、发现排序、状态聚合；
-- 令牌校验、SSE 订阅/确认、忙碌后尝试下一个匹配订阅、超时不重试、dispose 清理；
+- 令牌校验、SSE 订阅/确认、跨工作区投递、最近聚焦选择、忙碌后尝试下一个订阅、超时不重试、dispose 清理；
 - DSH 客户端实际调用桥接的健康检查、投递、超时和断开状态。
 
-真实 DSH/VS Code 验收至少应覆盖：新空白会话和已有会话、面板选择持久化与取消、行号单行/多行/无选区、含空格路径、不自动提交、不写无关副对话、断开时不切换目标、剪贴板兜底。
+真实 DSH/VS Code 验收至少应覆盖：新空白会话和已有会话、面板选择持久化与取消、行号单行/多行/无选区、含空格路径、跨 VS Code 工作区投递、原生短文件名 chip、不自动提交、断开时不切换目标、剪贴板兜底。
 
 ## 已知限制
 
 - DSH 原生引用本身没有行号，因此行号是文件提及旁边的普通文本。
 - 仅支持通过本机 HTTP 服务的 DSH Web GUI；`file://` Electron 壳不在范围内。
 - 插件热重载期间订阅会短暂断开；Client 会重连，若仍显示灰点请刷新 DSH 页面。
-- 本机多窗口同时运行多个 DSH 时，描述文件按 origin 去重并优先最新实例。
+- 本机多窗口同时运行多个 DSH 时，描述文件按 origin 去重；同一 Host 的多个输入框按最近聚焦选择，若尚未有焦点记录则退化为最近连接。

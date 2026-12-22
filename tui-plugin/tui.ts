@@ -1,4 +1,4 @@
-// opencode 2.0.11 TUI plugin (directory discovery form: plugins/<dir>/tui.ts).
+// OpenCode standard TUI plugin export (`./tui` in package.json).
 //
 // Exposes a tiny loopback HTTP endpoint that injects text into the opencode
 // composer, so the VS Code bridge can target ANY terminal running the TUI (not
@@ -10,7 +10,7 @@
 //   2. renderer fallback                  -- TextareaRenderable direct write
 //
 // No npm dependencies: node builtins + Bun globals only. Plain TS, no JSX.
-// Type-checked by plugins/tui-append-http/tsconfig.json (`npm run check`).
+// Type-checked by tui-plugin/tsconfig.json (`npm run check`).
 
 import { Plugin } from "@opencode/plugin/tui";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -131,7 +131,7 @@ function injectViaRenderer(renderer: RendererLike | undefined, text: string): bo
 }
 
 export default Plugin.define({
-  id: "local.tui-append-http",
+  id: "my-vscode-agent-bridge.opencode.tui",
   setup(context) {
     const directory = process.cwd();
     let port = 0;

@@ -7,5 +7,5 @@
     "moduleResolution": "Bundler",
     "noEmit": true
   },
-  "include": ["tui.ts", "types/**/*.d.ts"]
+  "include": ["index.ts", "tui.ts", "types/**/*.d.ts"]
 }

@@ -1,5 +1,5 @@
 {
-  "name": "cao-agent-bridge",
+  "name": "my-vscode-agent-bridge",
   "displayName": "Agent Bridge",
   "description": "Send VS Code file and line references to Opencode or DSH, with local editor state exposed over HTTP + MCP.",
   "publisher": "local",

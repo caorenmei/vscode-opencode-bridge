@@ -2,12 +2,12 @@
   "name": "vscode-opencode-bridge",
   "version": "0.0.1",
   "private": true,
-  "description": "Workspace root for the VS Code extension and the opencode TUI plugin.",
+  "description": "Workspace root for the Agent Bridge VS Code extension and its DSH and OpenCode plugins.",
   "scripts": {
     "build": "tsc -p extension/tsconfig.json",
     "watch": "tsc -w -p extension/tsconfig.json",
     "check": "tsc -p extension/tsconfig.json --noEmit && tsc -p tui-plugin/tsconfig.json --noEmit",
-    "test": "npm run build && node --test tests/targets.test.cjs tests/dsh-bridge.test.mjs tests/dsh-client.test.cjs",
+    "test": "npm run build && node --test tests/targets.test.cjs tests/dsh-bridge.test.mjs tests/dsh-client.test.cjs tests/packages.test.cjs",
     "install-extension": "npm run build && node scripts/install-extension.mjs"
   },
   "devDependencies": {
