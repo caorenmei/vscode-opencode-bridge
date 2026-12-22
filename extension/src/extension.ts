@@ -349,6 +349,31 @@ async function postToTui(port: number, text: string): Promise<boolean> {
   }
 }
 
+const TUI_HEALTH_TIMEOUT_MS = 1000;
+
+async function checkTuiHealth(port: number): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TUI_HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: controller.signal });
+    if (!response.ok) return false;
+    const payload: unknown = await response.json().catch(() => null);
+    return isRecord(payload) && payload.ok === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getConnectionStatus(): Promise<{ connected: boolean; count: number }> {
+  const instances = listTuiInstances();
+  if (instances.length === 0) return { connected: false, count: 0 };
+  const results = await Promise.all(instances.map((instance) => checkTuiHealth(instance.port)));
+  const count = results.filter(Boolean).length;
+  return { connected: count > 0, count };
+}
+
 async function sendToTuiGateways(text: string, editor: vscode.TextEditor): Promise<boolean> {
   const candidates = matchTuiInstances(listTuiInstances(), editor.document.uri.fsPath);
   for (const instance of candidates) {
@@ -383,7 +408,10 @@ async function insertFileReference(): Promise<void> {
     || editor.document.uri.scheme !== 'file'
     || !vscode.workspace.getWorkspaceFolder(editor.document.uri)
   ) {
-    vscode.window.showWarningMessage('opencode-bridge: no active editor / file not in workspace');
+    const status = await getConnectionStatus();
+    if (status.connected) {
+      vscode.window.showWarningMessage('opencode-bridge: no active editor / file not in workspace');
+    }
     return;
   }
   const reference = buildReference(editor);
@@ -450,7 +478,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('opencodeBridge.history', new HistoryViewProvider(store)),
+    vscode.window.registerWebviewViewProvider('opencodeBridge.history', new HistoryViewProvider(store, getConnectionStatus)),
     vscode.commands.registerCommand('opencodeBridge.insertFileReference', insertFileReference),
     vscode.commands.registerCommand('opencodeBridge.showHistory', () => {
       void vscode.commands.executeCommand('opencodeBridge.history.focus');

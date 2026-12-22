@@ -221,7 +221,7 @@ mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\e
 | 单行选中 | `@相对路径#L12` |
 | 多行选中 | `@相对路径#L12-30` |
 
-前置条件：存在活动编辑器、`uri.scheme` 为 `file`、且文件位于某个 workspace folder 内；否则仅提示 `opencode-bridge: no active editor / file not in workspace`，不发送任何内容。引用末尾会补一个空格。
+前置条件：存在活动编辑器、`uri.scheme` 为 `file`、且文件位于某个 workspace folder 内；不满足时若 opencode 已连接仅提示 `opencode-bridge: no active editor / file not in workspace`，未连接时静默忽略该次触发，不发送任何内容。引用末尾会补一个空格。
 
 ### 发送优先级链
 
@@ -233,7 +233,7 @@ mklink /J "%USERPROFILE%\.vscode\extensions\local.opencode-bridge-0.0.1" "%CD%\e
 - 每次 `Ctrl+Alt+K` 成功后，底部状态栏左侧会弹出仅显示本次引用的小气泡，3 秒后自动消失；点击气泡展开底部面板的 `Opencode Bridge` 标签页。连续触发只保留最新一条并重新计时。
 
 - 每次成功生成引用都会记入 `opencodeBridge.history` 历史（保存在 globalState 中，按 `vscode.env.sessionId` 区分会话）：`Reload Window` 后仍保留，完全关闭窗口/重启 VS Code 后清空。最多保留 500 条，最新在前。
-- 历史面板位于底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令 `opencodeBridge.showHistory`（`opencode: Show Insert History`）可展开并聚焦该标签页。每行带复选框，支持全选、清除选择、`Ctrl/Cmd+A` 全选、`Esc` 清除选择；普通点击切换并设为锚点，`Shift+点击` 将锚点与当前行之间（含两端）的条目全部勾选；可复制所选、删除所选、清空全部；支持 `Reverse Order` 按钮逆序（再次点击恢复）和按住条目拖拽调整顺序，顺序随历史一起持久化。
+- 历史面板位于底部面板（与 Terminal / Output 等并列）的 `opencode` 容器下 `Opencode Bridge` 标签页；命令 `opencodeBridge.showHistory`（`opencode: Show Insert History`）可展开并聚焦该标签页。每行带复选框，支持全选、清除选择、`Ctrl/Cmd+A` 全选、`Esc` 清除选择；普通点击切换并设为锚点，`Shift+点击` 将锚点与当前行之间（含两端）的条目全部勾选；可复制所选、删除所选、清空全部；支持 `Reverse Order` 按钮逆序（再次点击恢复）和按住条目拖拽调整顺序，顺序随历史一起持久化。面板工具栏显示 opencode 连接状态（`Connected (N)` / `Disconnected`，每 3 秒探测存活 TUI 实例的 `/health`）。
 - 设置项：
   - `opencodeBridge.copyToClipboard`（默认 `true`）：`Ctrl+Alt+K` 时始终把内容复制到剪贴板；关闭后仅在未连接 TUI 时兜底复制。
   - `opencodeBridge.sendToTui`（默认 `true`）：是否尝试直连 opencode TUI；关闭后直接走剪贴板。

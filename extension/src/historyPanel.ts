@@ -34,6 +34,15 @@ function buildHtml(webview: vscode.Webview): string {
   }
   .summary { margin-right: auto; opacity: 0.85; }
   .status { opacity: 0.85; }
+  .conn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .conn .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vscode-disabledForeground, #888888);
+  }
+  .conn.connected .dot { background: var(--vscode-testing-iconPassed, #3fb950); }
+  .conn.disconnected .dot { background: var(--vscode-testing-iconFailed, #f14c4c); }
   button {
     color: var(--vscode-button-secondaryForeground);
     background: var(--vscode-button-secondaryBackground);
@@ -76,6 +85,7 @@ function buildHtml(webview: vscode.Webview): string {
 </head>
 <body>
 <div class="toolbar">
+  <span class="conn" id="connection"><span class="dot"></span><span id="connectionText">opencode: checking…</span></span>
   <span class="summary" id="summary"></span>
   <span class="status" id="status"></span>
   <button id="reverse">Reverse Order</button>
@@ -93,6 +103,8 @@ function buildHtml(webview: vscode.Webview): string {
   const list = document.getElementById('list');
   const empty = document.getElementById('empty');
   const summary = document.getElementById('summary');
+  const connection = document.getElementById('connection');
+  const connectionText = document.getElementById('connectionText');
   const status = document.getElementById('status');
   const btnReverse = document.getElementById('reverse');
   const btnSelectAll = document.getElementById('selectAll');
@@ -147,6 +159,19 @@ function buildHtml(webview: vscode.Webview): string {
     selected.clear();
     anchor = null;
     render();
+  }
+
+  function updateConnection(status) {
+    const connected = !!(status && status.connected);
+    const count = status && typeof status.count === 'number' ? status.count : 0;
+    connection.classList.toggle('connected', connected);
+    connection.classList.toggle('disconnected', !connected);
+    connectionText.textContent = connected
+      ? 'opencode: Connected (' + count + ')'
+      : 'opencode: Disconnected';
+    connection.title = connected
+      ? 'opencode TUI connected (' + count + ' instance(s))'
+      : 'opencode TUI not connected';
   }
 
   function showStatus(text) {
@@ -327,6 +352,8 @@ function buildHtml(webview: vscode.Webview): string {
       }
       if (anchor !== null && !ids.has(anchor)) anchor = null;
       render();
+    } else if (msg.type === 'connection') {
+      updateConnection(msg.status);
     } else if (msg.type === 'status' && typeof msg.text === 'string') {
       showStatus(msg.text);
     }
@@ -344,20 +371,47 @@ function pushUpdate(view: vscode.WebviewView, store: HistoryStore): void {
   void view.webview.postMessage({ type: 'update', items: store.getItems() });
 }
 
+export interface ConnectionStatus {
+  connected: boolean;
+  count: number;
+}
+
+const CONNECTION_POLL_MS = 3000;
+
 export class HistoryViewProvider implements vscode.WebviewViewProvider {
-  constructor(private readonly store: HistoryStore) {}
+  constructor(
+    private readonly store: HistoryStore,
+    private readonly getConnectionStatus: () => Promise<ConnectionStatus>
+  ) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     view.webview.options = { enableScripts: true };
     view.webview.html = buildHtml(view.webview);
 
+    let disposed = false;
+    const pushConnection = (): void => {
+      void this.getConnectionStatus().then(
+        (status) => {
+          if (!disposed) void view.webview.postMessage({ type: 'connection', status });
+        },
+        () => {
+          if (!disposed) {
+            void view.webview.postMessage({ type: 'connection', status: { connected: false, count: 0 } });
+          }
+        }
+      );
+    };
+    const pollTimer = setInterval(pushConnection, CONNECTION_POLL_MS);
+
     const subscriptions: vscode.Disposable[] = [];
+    subscriptions.push({ dispose: () => { disposed = true; clearInterval(pollTimer); } });
     subscriptions.push(this.store.onDidChange(() => pushUpdate(view, this.store)));
     subscriptions.push(view.webview.onDidReceiveMessage((message: unknown) => {
       if (typeof message !== 'object' || message === null) return;
       const msg = message as Record<string, unknown>;
       if (msg.type === 'ready') {
         pushUpdate(view, this.store);
+        pushConnection();
         return;
       }
       if (msg.type === 'copySelected' && Array.isArray(msg.ids)) {
@@ -392,6 +446,7 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       }
     }));
 
+    pushConnection();
     view.onDidDispose(() => {
       for (const subscription of subscriptions) subscription.dispose();
     });
